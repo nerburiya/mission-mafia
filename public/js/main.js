@@ -22,6 +22,11 @@
     avatar: store.get('mm_avatar'),
     look: store.get('mm_look') || 'badge',
     screen: 'home',
+    tasks: [],
+    near: null,
+    modalTask: null,
+    startedAt: 0,
+    doneShown: false,
   };
 
   // ───────── 화면 전환 ─────────
@@ -103,6 +108,7 @@
   const game = new Game($('gameCanvas'), {
     send: (m) => socket.volatile.emit('move', m),
     onRoomChange: (name) => { $('hudPlace').textContent = '📍 ' + name; },
+    onNear: (task) => onNear(task),
   });
 
   function profile() {
@@ -160,16 +166,62 @@
   });
 
   socket.on('started', (full) => {
+    const fresh = state.screen !== 'game';
     show('game');
-    $('moveHint').classList.remove('hide');
-    setTimeout(() => $('moveHint').classList.add('hide'), 4000);
+    if (fresh) {
+      state.startedAt = performance.now();
+      state.doneShown = false;
+      pendingDone = null;
+      closeMission();
+      $('doneOverlay').hidden = true;
+      $('taskPanel').hidden = true;
+      $('moveHint').classList.remove('hide');
+      setTimeout(() => $('moveHint').classList.add('hide'), 5000);
+    }
     if (state.room) game.setPlayers(state.room.players);
+    game.setStations(full.stations);
     game.start(state.you, full);
     keepScreenOn();
   });
+  socket.on('startError', (msg) => toast(msg));
+  socket.on('tasks', (list) => {
+    state.tasks = list;
+    game.setTasks(list);
+    renderTasks();
+  });
+  socket.on('progress', ({ done, total }) => {
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    $('progFill').style.width = pct + '%';
+    $('progText').textContent = `우리 반 미션 ${pct}%  (${done}/${total})`;
+  });
+  let pendingDone = null;
+  function showDone() {
+    if (!pendingDone || state.screen !== 'game') return;
+    const { total, players } = pendingDone;
+    pendingDone = null;
+    $('doneText').textContent = `${players}명이 함께 추억 미션 ${total}개를 모두 해냈어요!`;
+    $('doneLobby').hidden = !(state.room && state.room.hostId === state.you);
+    $('doneOverlay').hidden = false;
+    confetti();
+  }
+  socket.on('allDone', (info) => {
+    if (state.doneShown) return;
+    state.doneShown = true;
+    pendingDone = info;
+    // 마지막 미션을 푼 친구가 '정답' 화면을 볼 수 있게 미션 창을 닫은 뒤에 축하
+    if (state.modalTask) setTimeout(() => { closeMission(); }, 4000);
+    else showDone();
+  });
   socket.on('s', (snap) => { if (state.screen === 'game') game.applySnapshot(snap); });
   socket.on('correct', (pos) => game.correct(pos));
-  socket.on('lobby', () => { show('lobby'); if (state.room) renderLobby(state.room); });
+  socket.on('lobby', () => {
+    pendingDone = null;
+    closeMission();
+    $('doneOverlay').hidden = true;
+    state.tasks = []; game.setTasks([]); game.setStations([]);
+    show('lobby');
+    if (state.room) renderLobby(state.room);
+  });
 
   // ───────── 대기실 ─────────
   function renderLobby(room) {
@@ -178,6 +230,7 @@
     $('lobbyCount').textContent = room.players.length;
     const isHost = room.hostId === state.you;
     $('hostControls').hidden = !isHost;
+    if (isHost) updateMissionBtn();
     $('waitText').hidden = isHost;
     const grid = $('playerGrid');
     grid.innerHTML = '';
@@ -209,7 +262,12 @@
     if (p.img && !Avatar.getImage(p.img)) setTimeout(paint, 150);
   }
 
-  $('startBtn').addEventListener('click', () => socket.emit('startGame'));
+  $('startBtn').addEventListener('click', () => {
+    const text = missionsText();
+    const { missions } = Missions.parseMissions(text);
+    if (!missions.length) { toast('미션이 없어요. 미션 만들기에서 적어 주세요.'); return; }
+    socket.emit('startGame', { missionsText: text, perPlayer: perPlayer() });
+  });
   $('addBotBtn').addEventListener('click', () => socket.emit('addBot'));
   $('removeBotsBtn').addEventListener('click', () => socket.emit('removeBots'));
   $('toLobbyBtn').addEventListener('click', () => socket.emit('backToLobby'));
@@ -225,6 +283,231 @@
     } catch (e) { /* 취소 */ }
   });
 
+
+  // ───────── 미션 만들기 (선생님 기기에 저장) ─────────
+  function missionsText() { return store.get('mm_missions') || Missions.EXAMPLE; }
+  function perPlayer() { return Math.max(1, Math.min(10, parseInt(store.get('mm_per') || '4', 10) || 4)); }
+  function updateMissionBtn() {
+    const n = Missions.parseMissions(missionsText()).missions.length;
+    $('missionEditBtn').textContent = `📝 미션 만들기 (${n}개 · 한 사람당 ${Math.min(perPlayer(), n)}개)`;
+  }
+
+  const ROOM_NAME = Object.fromEntries(GameMap.rooms.map((r) => [r.id, r.name]));
+  ROOM_NAME.any = '아무데나';
+
+  function renderEditorPreview() {
+    const { missions, errors } = Missions.parseMissions($('edText').value);
+    const per = Math.max(1, Math.min(10, parseInt($('edPer').value, 10) || 1));
+    $('edSummary').innerHTML = '';
+    const sum = document.createElement('span');
+    sum.textContent = `미션 ${missions.length}개 · 한 사람당 ${Math.min(per, missions.length)}개씩 받아요`;
+    $('edSummary').appendChild(sum);
+    if (errors.length) {
+      const b = document.createElement('span'); b.className = 'bad';
+      b.textContent = ` · 고칠 줄 ${errors.length}개`;
+      $('edSummary').appendChild(b);
+    }
+    const box = $('edPreview');
+    box.innerHTML = '';
+    const items = [
+      ...errors.map((e) => ({ line: e.line, err: e.message })),
+      ...missions.map((m) => ({ line: m.line, m })),
+    ].sort((a, b) => a.line - b.line);
+    items.forEach((it) => {
+      const d = document.createElement('div');
+      d.className = 'ed-item' + (it.err ? ' err' : '');
+      const meta = document.createElement('div'); meta.className = 'meta';
+      if (it.err) {
+        meta.textContent = `${it.line}번째 줄`;
+        d.appendChild(meta);
+        d.appendChild(document.createTextNode(it.err));
+      } else {
+        const m = it.m;
+        meta.textContent = `${it.line}번째 줄 · ${ROOM_NAME[m.room]} · ${Missions.TYPE_LABEL[m.type]}`;
+        d.appendChild(meta);
+        d.appendChild(document.createTextNode(m.question));
+        const ans = document.createElement('div'); ans.className = 'ans';
+        if (m.type === 'choice') ans.textContent = '보기: ' + m.choices.map((c, i) => (m.answers.includes(i) ? `✔${c}` : c)).join(' / ');
+        else if (m.type === 'text') ans.textContent = '정답: ' + m.answers.join(' / ');
+        else ans.textContent = '하고 나서 "다 했어요"를 누르면 완료';
+        if (m.after) ans.textContent += `   💬 ${m.after}`;
+        d.appendChild(ans);
+      }
+      box.appendChild(d);
+    });
+  }
+
+  $('missionEditBtn').addEventListener('click', () => {
+    $('edText').value = missionsText();
+    $('edPer').value = perPlayer();
+    show('editor');
+    renderEditorPreview();
+  });
+  $('edText').addEventListener('input', renderEditorPreview);
+  $('edPer').addEventListener('input', renderEditorPreview);
+  $('edReset').addEventListener('click', () => {
+    if (!confirmReset()) return;
+    $('edText').value = Missions.EXAMPLE;
+    renderEditorPreview();
+  });
+  let resetArmed = 0;
+  function confirmReset() {
+    // 실수로 지우지 않게 두 번 누르기
+    if (Date.now() - resetArmed < 3000) return true;
+    resetArmed = Date.now();
+    toast('한 번 더 누르면 예시로 바뀌어요');
+    return false;
+  }
+  function saveEditor() {
+    store.set('mm_missions', $('edText').value);
+    store.set('mm_per', String(Math.max(1, Math.min(10, parseInt($('edPer').value, 10) || 4))));
+  }
+  $('edSave').addEventListener('click', () => { saveEditor(); show('lobby'); if (state.room) renderLobby(state.room); toast('미션을 저장했어요'); });
+  $('edBack').addEventListener('click', () => { saveEditor(); show('lobby'); if (state.room) renderLobby(state.room); });
+
+  // ───────── 게임 중 미션 ─────────
+  const TYPE_LABEL = Missions.TYPE_LABEL;
+
+  function renderTasks() {
+    const done = state.tasks.filter((t) => t.done).length;
+    $('taskChip').textContent = `📋 내 미션 ${done}/${state.tasks.length}` + (state.tasks.length && done === state.tasks.length ? ' 완료!' : '');
+    const panel = $('taskPanel');
+    panel.innerHTML = '';
+    state.tasks.forEach((t) => {
+      const row = document.createElement('div');
+      row.className = 'task-item' + (t.done ? ' done' : '');
+      const st = document.createElement('span'); st.className = 'st'; st.textContent = t.done ? '✅' : '⬜';
+      const tx = document.createElement('span'); tx.textContent = t.roomName + ' ';
+      const sm = document.createElement('small'); sm.textContent = TYPE_LABEL[t.type];
+      tx.appendChild(sm);
+      row.appendChild(st); row.appendChild(tx);
+      panel.appendChild(row);
+    });
+  }
+  $('taskChip').addEventListener('click', () => { $('taskPanel').hidden = !$('taskPanel').hidden; });
+
+  function onNear(task) {
+    state.near = task;
+    $('missionBtn').hidden = !task || !!state.modalTask;
+    // 도착하면 자동으로 미션 창 (게임 시작 직후는 제외)
+    if (task && !state.modalTask && performance.now() - state.startedAt > 1500) openMission(task);
+  }
+  $('missionBtn').addEventListener('click', () => { if (state.near) openMission(state.near); });
+
+  let actionTimer = null;
+  function openMission(task) {
+    state.modalTask = task;
+    game.setPaused(true);
+    $('missionBtn').hidden = true;
+    $('taskPanel').hidden = true;
+    $('mmPlace').textContent = '📍 ' + task.roomName;
+    $('mmType').textContent = TYPE_LABEL[task.type];
+    $('mmType').className = 'tag tag-type ' + task.type;
+    $('mmQuestion').textContent = task.question;
+    $('mmResult').textContent = ''; $('mmResult').className = 'mm-result';
+    const body = $('mmBody');
+    body.innerHTML = '';
+    clearInterval(actionTimer);
+
+    if (task.type === 'choice') {
+      task.choices.forEach((c) => {
+        const b = document.createElement('button');
+        b.className = 'choice-btn'; b.textContent = c.text;
+        b.addEventListener('click', () => submit(task, c.i, b));
+        body.appendChild(b);
+      });
+    } else if (task.type === 'text') {
+      const inp = document.createElement('input');
+      inp.className = 'mm-input'; inp.type = 'text'; inp.placeholder = '정답을 적어요'; inp.maxLength = 60;
+      inp.autocomplete = 'off';
+      const b = document.createElement('button');
+      b.className = 'btn btn-primary wide'; b.textContent = '정답 확인';
+      const go = () => { if (inp.value.trim()) submit(task, inp.value, null); };
+      b.addEventListener('click', go);
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      body.appendChild(inp); body.appendChild(b);
+      setTimeout(() => inp.focus(), 250);
+    } else {
+      const b = document.createElement('button');
+      b.className = 'btn btn-primary wide';
+      let left = 5;
+      b.disabled = true; b.textContent = `다 했어요! (${left})`;
+      actionTimer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) { clearInterval(actionTimer); b.disabled = false; b.textContent = '다 했어요!'; }
+        else b.textContent = `다 했어요! (${left})`;
+      }, 1000);
+      b.addEventListener('click', () => submit(task, 'done', null));
+      body.appendChild(b);
+    }
+    $('missionModal').hidden = false;
+  }
+
+  function closeMission() {
+    clearInterval(actionTimer);
+    state.modalTask = null;
+    $('missionModal').hidden = true;
+    game.setPaused(false);
+    $('missionBtn').hidden = !state.near || !!(state.tasks.find((t) => t.mid === state.near.mid) || {}).done;
+    showDone();
+  }
+  $('mmClose').addEventListener('click', closeMission);
+
+  let busy = false;
+  function submit(task, answer, btn) {
+    if (busy) return;
+    busy = true;
+    socket.emit('submit', { mid: task.mid, answer }, (res) => {
+      busy = false;
+      const result = $('mmResult');
+      if (!res || !res.ok) {
+        result.className = 'mm-result no';
+        result.textContent = (res && res.error) || '다시 해 보세요.';
+        return;
+      }
+      if (res.correct) {
+        if (btn) btn.classList.add('right');
+        $('mmBody').querySelectorAll('button, input').forEach((el) => { el.disabled = true; });
+        result.className = 'mm-result ok';
+        result.textContent = task.type === 'action' ? '미션 완료! 👏' : '정답이에요! 🎉';
+        if (res.after) {
+          const a = document.createElement('div'); a.className = 'mm-after'; a.textContent = '💬 ' + res.after;
+          result.appendChild(a);
+        }
+        const ok = document.createElement('button');
+        ok.className = 'btn btn-primary wide'; ok.textContent = '확인';
+        ok.addEventListener('click', closeMission);
+        result.appendChild(ok);
+        state.near = null;
+      } else {
+        if (btn) { btn.classList.add('wrong'); btn.disabled = true; }
+        result.className = 'mm-result no';
+        result.textContent = '아쉬워요, 다시 생각해 봐요!';
+        const sheet = $('sheet');
+        sheet.classList.remove('shake'); void sheet.offsetWidth; sheet.classList.add('shake');
+        const inp = $('mmBody').querySelector('input');
+        if (inp) { inp.select(); }
+      }
+    });
+  }
+
+  function confetti() {
+    const box = $('confetti');
+    box.innerHTML = '';
+    const colors = ['#ffc53d', '#e5484d', '#3e63dd', '#30a46c', '#8e4ec6', '#f76b15'];
+    for (let i = 0; i < 80; i++) {
+      const c = document.createElement('i');
+      c.style.left = Math.random() * 100 + '%';
+      c.style.background = colors[i % colors.length];
+      c.style.animationDuration = 2.2 + Math.random() * 2.5 + 's';
+      c.style.animationDelay = Math.random() * 1.2 + 's';
+      c.style.transform = `rotate(${Math.random() * 360}deg)`;
+      box.appendChild(c);
+    }
+  }
+  $('doneClose').addEventListener('click', () => { $('doneOverlay').hidden = true; });
+  $('doneLobby').addEventListener('click', () => socket.emit('backToLobby'));
+
   // 게임 중 화면 꺼짐 방지 (https 주소에서만 동작)
   let wakeLock = null;
   async function keepScreenOn() {
@@ -239,6 +522,8 @@
     if (document.visibilityState === 'visible' && state.screen === 'game') keepScreenOn();
   });
 
-  // 저장해 둔 캐릭터가 있으면 미리보기에 보여줌
+  // 주소 끝에 ?debug 를 붙이면 개발자 도구에서 게임 상태를 볼 수 있음 (테스트용)
+  if (new URLSearchParams(location.search).has('debug')) window.__mm = { game, state };
+
   if (state.code) show('lobby'); else show('home');
 })();

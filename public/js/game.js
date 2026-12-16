@@ -7,6 +7,12 @@
   const INTERP_DELAY = 120; // ms. 다른 친구 위치를 이만큼 늦게 보여주면 끊김 없이 부드러움
   const SEND_EVERY = 66;    // ms. 내 위치를 서버로 보내는 간격 (초당 15번)
   const VIEW_TILES = 9;     // 화면 짧은 쪽에 보이는 칸 수
+  const NEAR_RANGE = T * 1.4; // 미션 장소에 이만큼 가까이 가면 미션 창
+  const STATION_STYLE = {
+    choice: { color: '#3e63dd', mark: '?' },
+    text:   { color: '#8e4ec6', mark: 'A' },
+    action: { color: '#30a46c', mark: '★' },
+  };
 
   // 방마다 장식 (밟고 지나갈 수 있는 그림)
   const DECOR = {
@@ -77,6 +83,10 @@
       this.lastSend = 0;
       this.lastSent = null;
       this.roomName = '';
+      this.stations = [];
+      this.tasks = new Map(); // mid -> 내 미션
+      this.paused = false;    // 미션 창이 열려 있으면 멈춤
+      this.nearMid = null;
       this._bindInput();
       this._onResize = () => this.resize();
       window.addEventListener('resize', this._onResize);
@@ -120,6 +130,58 @@
 
     stop() { this.running = false; this.joy = null; this.input.jx = this.input.jy = 0; }
 
+    setStations(list) { this.stations = list || []; }
+    setTasks(list) {
+      this.tasks = new Map((list || []).map((t) => [t.mid, t]));
+      this.nearMid = undefined; // 다시 계산
+    }
+    setPaused(on) {
+      this.paused = on;
+      if (on) { this.joy = null; this.input.jx = this.input.jy = 0; this.input.keys.clear(); }
+    }
+
+    _nearestOpenTask(maxDist) {
+      let best = null, bd = maxDist;
+      for (const t of this.tasks.values()) {
+        if (t.done) continue;
+        const d = Math.hypot(t.x - this.me.x, t.y - this.me.y);
+        if (d < bd) { bd = d; best = t; }
+      }
+      return best;
+    }
+
+    _drawStation(ctx, st, t) {
+      const mine = this.tasks.get(st.id);
+      const style = STATION_STYLE[st.type] || STATION_STYLE.choice;
+      ctx.save();
+      ctx.translate(st.x, st.y);
+      if (mine && !mine.done) {
+        const pulse = 0.5 + Math.sin(t * 4) * 0.5;
+        ctx.strokeStyle = `rgba(255,197,61,${0.45 + pulse * 0.45})`;
+        ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.ellipse(0, 8, 26 + pulse * 4, 10 + pulse * 1.5, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (!mine) ctx.globalAlpha = 0.55;
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.beginPath(); ctx.ellipse(0, 8, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#5b5f6e';
+      ctx.fillRect(-3, -14, 6, 22);
+      ctx.fillStyle = style.color;
+      Avatar.roundRect(ctx, -18, -40, 36, 28, 6); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+      Avatar.roundRect(ctx, -18, -40, 36, 28, 6); ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = '900 18px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(style.mark, 0, -25);
+      if (mine && mine.done) {
+        ctx.fillStyle = '#30a46c';
+        ctx.beginPath(); ctx.arc(14, -40, 10, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(9, -40); ctx.lineTo(13, -36); ctx.lineTo(19, -44); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     applySnapshot(snap) {
       const now = performance.now();
       const seen = new Set();
@@ -154,7 +216,7 @@
       const c = this.canvas;
       const R = 56;
       c.addEventListener('pointerdown', (e) => {
-        if (this.joy) return;
+        if (this.joy || this.paused) return;
         c.setPointerCapture(e.pointerId);
         this.joy = { id: e.pointerId, bx: e.clientX, by: e.clientY, kx: e.clientX, ky: e.clientY };
         e.preventDefault();
@@ -180,12 +242,17 @@
       };
       c.addEventListener('pointerup', end);
       c.addEventListener('pointercancel', end);
-      window.addEventListener('keydown', (e) => { if (this.running) this.input.keys.add(e.key.toLowerCase()); });
+      window.addEventListener('keydown', (e) => {
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (this.running && !this.paused) this.input.keys.add(e.key.toLowerCase());
+      });
       window.addEventListener('keyup', (e) => this.input.keys.delete(e.key.toLowerCase()));
       window.addEventListener('blur', () => { this.input.keys.clear(); this.joy = null; this.input.jx = this.input.jy = 0; });
     }
 
     _direction() {
+      if (this.paused) return { x: 0, y: 0 };
       const k = this.input.keys;
       let x = this.input.jx, y = this.input.jy;
       const kx = (k.has('d') || k.has('arrowright') ? 1 : 0) - (k.has('a') || k.has('arrowleft') ? 1 : 0);
@@ -231,6 +298,10 @@
       const ai = M.area[ty] ? M.area[ty][tx] : -1;
       const name = ai >= 0 ? M.rooms[ai].name : '복도';
       if (name !== this.roomName) { this.roomName = name; this.hooks.onRoomChange(name); }
+
+      const near = this._nearestOpenTask(NEAR_RANGE);
+      const nearMid = near ? near.mid : null;
+      if (nearMid !== this.nearMid) { this.nearMid = nearMid; this.hooks.onNear(near); }
     }
 
     // 빛줄기를 칸 단위로 정확히 따라가서 처음 닿는 벽에서 멈춤
@@ -287,6 +358,7 @@
         }
       }
       M.rooms.forEach((r) => { if (DECOR[r.id]) DECOR[r.id](ctx, t); });
+      this.stations.forEach((st) => this._drawStation(ctx, st, t));
       // 방 이름
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.font = '800 34px sans-serif';
@@ -350,6 +422,31 @@
           t: t + (u.me ? 0 : i * 0.37), moving: !!u.m, dir: u.d || 1, me: u.me,
         });
       });
+
+      // 내 미션 위치 표시 (어둠 위에 보여서 찾아가기 쉬움)
+      ctx.setTransform(z, 0, 0, z, -camX * z, -camY * z);
+      for (const tk of this.tasks.values()) {
+        if (tk.done) continue;
+        const bob = Math.sin(t * 5) * 3;
+        ctx.fillStyle = '#ffc53d';
+        ctx.beginPath(); ctx.arc(tk.x, tk.y - 62 + bob, 12, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(tk.x - 5, tk.y - 53 + bob); ctx.lineTo(tk.x + 5, tk.y - 53 + bob); ctx.lineTo(tk.x, tk.y - 46 + bob); ctx.fill();
+        ctx.fillStyle = '#2b2100'; ctx.font = '900 16px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('!', tk.x, tk.y - 61 + bob);
+      }
+      // 가장 가까운 남은 미션 쪽 화살표
+      const target = this._nearestOpenTask(Infinity);
+      if (target && Math.hypot(target.x - me.x, target.y - me.y) > R * 0.8) {
+        const a = Math.atan2(target.y - me.y, target.x - me.x);
+        const ax = me.x + Math.cos(a) * 78, ay = me.y - 24 + Math.sin(a) * 78;
+        ctx.save();
+        ctx.translate(ax, ay); ctx.rotate(a);
+        ctx.fillStyle = 'rgba(255,197,61,0.95)';
+        ctx.strokeStyle = 'rgba(43,33,0,0.6)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(16, 0); ctx.lineTo(-8, -12); ctx.lineTo(-3, 0); ctx.lineTo(-8, 12); ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
 
       // 조이스틱
       if (this.joy) {
