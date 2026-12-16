@@ -110,6 +110,7 @@
     onRoomChange: (name) => { $('hudPlace').textContent = '📍 ' + name; },
     onNear: (task) => onNear(task),
   });
+  const mafia = Mafia.init({ socket, game, state, $, toast, closeMission, renderTasks });
 
   function profile() {
     const name = $('name').value.trim();
@@ -181,6 +182,7 @@
     if (state.room) game.setPlayers(state.room.players);
     game.setStations(full.stations);
     game.start(state.you, full);
+    mafia.onStarted(fresh, full);
     keepScreenOn();
   });
   socket.on('startError', (msg) => toast(msg));
@@ -217,6 +219,7 @@
   socket.on('lobby', () => {
     pendingDone = null;
     closeMission();
+    mafia.reset();
     $('doneOverlay').hidden = true;
     state.tasks = []; game.setTasks([]); game.setStations([]);
     show('lobby');
@@ -230,7 +233,7 @@
     $('lobbyCount').textContent = room.players.length;
     const isHost = room.hostId === state.you;
     $('hostControls').hidden = !isHost;
-    if (isHost) updateMissionBtn();
+    if (isHost) { updateMissionBtn(); mafia.renderSettings(); }
     $('waitText').hidden = isHost;
     const grid = $('playerGrid');
     grid.innerHTML = '';
@@ -266,7 +269,7 @@
     const text = missionsText();
     const { missions } = Missions.parseMissions(text);
     if (!missions.length) { toast('미션이 없어요. 미션 만들기에서 적어 주세요.'); return; }
-    socket.emit('startGame', { missionsText: text, perPlayer: perPlayer() });
+    socket.emit('startGame', { missionsText: text, perPlayer: perPlayer(), settings: mafia.getSettings() });
   });
   $('addBotBtn').addEventListener('click', () => socket.emit('addBot'));
   $('removeBotsBtn').addEventListener('click', () => socket.emit('removeBots'));
@@ -370,15 +373,23 @@
 
   function renderTasks() {
     const done = state.tasks.filter((t) => t.done).length;
-    $('taskChip').textContent = `📋 내 미션 ${done}/${state.tasks.length}` + (state.tasks.length && done === state.tasks.length ? ' 완료!' : '');
-    const panel = $('taskPanel');
+    $('taskChip').textContent = state.tasks.length
+      ? `📋 내 미션 ${done}/${state.tasks.length}` + (done === state.tasks.length ? ' 완료!' : '')
+      : '📋 정보';
+    const panel = $('taskList');
     panel.innerHTML = '';
+    if (mafia.commsDown()) {
+      const n = document.createElement('div'); n.className = 'comms-note';
+      n.textContent = '📡 통신 방해 중이라 미션 목록이 안 보여요';
+      panel.appendChild(n);
+      return;
+    }
     state.tasks.forEach((t) => {
       const row = document.createElement('div');
       row.className = 'task-item' + (t.done ? ' done' : '');
       const st = document.createElement('span'); st.className = 'st'; st.textContent = t.done ? '✅' : '⬜';
       const tx = document.createElement('span'); tx.textContent = t.roomName + ' ';
-      const sm = document.createElement('small'); sm.textContent = TYPE_LABEL[t.type];
+      const sm = document.createElement('small'); sm.textContent = TYPE_LABEL[t.type] + (t.fake ? ' · 가짜' : '');
       tx.appendChild(sm);
       row.appendChild(st); row.appendChild(tx);
       panel.appendChild(row);
@@ -389,10 +400,10 @@
   function onNear(task) {
     state.near = task;
     $('missionBtn').hidden = !task || !!state.modalTask;
-    // 도착하면 자동으로 미션 창 (게임 시작 직후는 제외)
-    if (task && !state.modalTask && performance.now() - state.startedAt > 1500) openMission(task);
+    // 도착하면 자동으로 미션 창 (게임 시작 직후, 회의·알림 중에는 제외)
+    if (task && !state.modalTask && !mafia.isBusy() && performance.now() - state.startedAt > 1500) openMission(task);
   }
-  $('missionBtn').addEventListener('click', () => { if (state.near) openMission(state.near); });
+  $('missionBtn').addEventListener('click', () => { if (state.near && !mafia.isBusy()) openMission(state.near); });
 
   let actionTimer = null;
   function openMission(task) {
@@ -401,7 +412,7 @@
     $('missionBtn').hidden = true;
     $('taskPanel').hidden = true;
     $('mmPlace').textContent = '📍 ' + task.roomName;
-    $('mmType').textContent = TYPE_LABEL[task.type];
+    $('mmType').textContent = TYPE_LABEL[task.type] + (task.fake ? ' · 가짜 미션' : '');
     $('mmType').className = 'tag tag-type ' + task.type;
     $('mmQuestion').textContent = task.question;
     $('mmResult').textContent = ''; $('mmResult').className = 'mm-result';
@@ -469,7 +480,8 @@
         if (btn) btn.classList.add('right');
         $('mmBody').querySelectorAll('button, input').forEach((el) => { el.disabled = true; });
         result.className = 'mm-result ok';
-        result.textContent = task.type === 'action' ? '미션 완료! 👏' : '정답이에요! 🎉';
+        result.textContent = res.fake ? '가짜 미션 완료 🤫 (반 진행률은 그대로예요)'
+          : task.type === 'action' ? '미션 완료! 👏' : '정답이에요! 🎉';
         if (res.after) {
           const a = document.createElement('div'); a.className = 'mm-after'; a.textContent = '💬 ' + res.after;
           result.appendChild(a);

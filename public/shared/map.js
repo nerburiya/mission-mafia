@@ -152,14 +152,33 @@
     return spawnPoints(1)[0];
   }
 
+  function roomAt(px, py) {
+    const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
+    const ai = area[ty] ? area[ty][tx] : -1;
+    return ai >= 0 ? rooms[ai] : null;
+  }
+
+  // 임포스터 모드에서 쓰는 장소 (칸 가운데)
+  const at = (tx, ty) => ({ x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 });
+  const POINTS = {
+    emergency: { ...at(19.5, 5.5), room: 'cafe' },                 // 급식실 가운데 비상 버튼
+    lights: { ...at(33, 19), room: 'elec', name: '전기실' },        // 정전 고치는 곳
+    comms: { ...at(6, 21), room: 'office', name: '교무실' },        // 통신 방해 고치는 곳
+  };
+
   const GameMap = {
     TILE, COLS, ROWS, WIDTH: COLS * TILE, HEIGHT: ROWS * TILE,
-    rooms, halls, grid, area, HALL_COLOR,
+    rooms, halls, grid, area, HALL_COLOR, POINTS,
     isSolidTile, isSolidAt, circleHitsWall, moveWithCollision, lineOfSight,
-    spawnPoints, randomFloorPoint,
+    spawnPoints, randomFloorPoint, roomAt,
     PLAYER_RADIUS: 18,
     PLAYER_SPEED: 210, // 초당 픽셀
     VISION_RADIUS: TILE * 4.2,
+    // 버튼이 켜지는 거리 (화면 기준). 서버는 통신 지연을 생각해 조금 더 넉넉히 받아 줌
+    FREEZE_RANGE: TILE * 1.6,
+    REPORT_RANGE: TILE * 2.2,
+    USE_RANGE: TILE * 1.6,
+    LIGHTS_VISION: 0.42, // 정전 때 크루원 시야 비율
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = GameMap;

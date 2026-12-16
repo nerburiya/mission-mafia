@@ -260,6 +260,8 @@
    * opts: { t: 초, moving, dir: 1|-1, me: bool, showName: bool, scale }
    */
   function drawUnit(ctx, player, x, y, opts) {
+    const prevAlpha = ctx.globalAlpha;
+    if (opts.alpha != null) ctx.globalAlpha = opts.alpha;
     const t = opts.t || 0, moving = !!opts.moving, dir = opts.dir || 1;
     const s = opts.scale || 1;
     const color = player.color || '#3e63dd';
@@ -344,7 +346,7 @@
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const tw = ctx.measureText(label).width + 12 * s;
       const ty = y - (player.look === 'sticker' && img ? 80 : 82) * s - bob * s;
-      ctx.fillStyle = opts.me ? 'rgba(255,197,61,0.95)' : 'rgba(20,22,35,0.7)';
+      ctx.fillStyle = opts.me ? 'rgba(255,197,61,0.95)' : (opts.nameBg || 'rgba(20,22,35,0.7)');
       const h = 18 * s;
       roundRect(ctx, x - tw / 2, ty - h / 2, tw, h, h / 2);
       ctx.fill();
@@ -352,6 +354,7 @@
       ctx.fillText(label, x, ty + 0.5);
       ctx.restore();
     }
+    ctx.globalAlpha = prevAlpha;
   }
 
   function roundRect(ctx, x, y, w, h, r) {

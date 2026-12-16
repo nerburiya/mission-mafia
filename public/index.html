@@ -79,6 +79,27 @@
     <div id="playerGrid" class="player-grid"></div>
     <div class="lobby-bottom">
       <div id="hostControls" hidden>
+        <div class="settings">
+          <div class="set-row">
+            <span class="set-label">임포스터</span>
+            <div class="seg seg-4" id="impSeg">
+              <button type="button" class="seg-btn" data-n="0">없음</button>
+              <button type="button" class="seg-btn" data-n="1">1명</button>
+              <button type="button" class="seg-btn" data-n="2">2명</button>
+              <button type="button" class="seg-btn" data-n="3">3명</button>
+            </div>
+          </div>
+          <div class="set-row" id="impOpts">
+            <label class="set-pick">얼리기 대기
+              <select id="setCd"><option value="15">15초</option><option value="25">25초</option><option value="40">40초</option></select>
+            </label>
+            <label class="set-pick">회의 시간
+              <select id="setMeet"><option value="60">60초</option><option value="90">90초</option><option value="120">120초</option></select>
+            </label>
+          </div>
+          <label class="set-row check"><input id="setSpectate" type="checkbox"> 선생님은 관전만 하기 (역할 없이 전체 보기)</label>
+          <p class="set-note" id="setNote"></p>
+        </div>
         <button id="missionEditBtn" class="btn btn-ghost wide">📝 미션 만들기</button>
         <button id="startBtn" class="btn btn-primary wide">게임 시작</button>
         <div class="bot-row">
@@ -139,9 +160,26 @@
       <div class="hud-row">
         <button class="chip chip-btn chip-task" id="taskChip">📋 내 미션 0/0</button>
       </div>
-      <div class="task-panel" id="taskPanel" hidden></div>
+      <div id="sabBanner" class="sab-banner" hidden></div>
+      <div id="ghostBanner" class="ghost-banner" hidden>👻 유령이 되었어요 · 미션은 계속할 수 있어요</div>
+      <div class="task-panel" id="taskPanel" hidden>
+        <div id="panelRole" class="panel-role"></div>
+        <div id="taskList"></div>
+        <div id="panelSecrets" class="panel-secrets"></div>
+      </div>
     </div>
-    <button id="missionBtn" class="mission-btn" hidden>미션하기</button>
+    <div class="actions" id="actions">
+      <div id="sabMenu" class="sab-menu" hidden>
+        <button type="button" data-sab="lights">⚡ 정전<small>크루원 시야 좁히기</small></button>
+        <button type="button" data-sab="comms">📡 통신 방해<small>미션 위치 숨기기</small></button>
+      </div>
+      <button id="actSabotage" class="act act-sab" hidden>⚡<span>방해</span></button>
+      <button id="actFreeze" class="act act-freeze" hidden>❄<span>얼리기</span></button>
+      <button id="actFix" class="act act-fix" hidden>🔧<span>고치기</span></button>
+      <button id="actEmergency" class="act act-emer" hidden>📢<span>비상 회의</span></button>
+      <button id="actReport" class="act act-report" hidden>🚨<span>신고</span></button>
+      <button id="missionBtn" class="act mission-btn" hidden>📝<span>미션하기</span></button>
+    </div>
     <div class="move-hint" id="moveHint">화면을 누른 채로 끌면 움직여요<br><small>노란 ! 표시가 내 미션 장소예요</small></div>
 
     <div id="missionModal" class="sheet-wrap" hidden>
@@ -161,6 +199,60 @@
   <div id="connOverlay" class="overlay" hidden>
     <div class="overlay-box">연결이 끊겼어요.<br>다시 연결하는 중…</div>
   </div>
+
+  <!-- 역할 알림 -->
+  <div id="roleOverlay" class="overlay role-overlay" hidden>
+    <div class="role-box" id="roleBox">
+      <div class="role-emoji" id="roleEmoji"></div>
+      <h2 id="roleTitle"></h2>
+      <p id="roleText"></p>
+      <p id="roleMates" class="role-mates"></p>
+      <button id="roleOk" class="btn btn-primary wide">알겠어요!</button>
+    </div>
+  </div>
+
+  <!-- 얼어붙음 알림 -->
+  <div id="frozenOverlay" class="overlay" hidden>
+    <div class="overlay-box frozen-box">
+      <div class="done-emoji">🧊</div>
+      <h2>얼음이 되었어요!</h2>
+      <p>이제 👻 유령이에요. 친구들에게는 안 보이지만<br>미션은 계속해서 반을 도울 수 있어요.<br><small>회의에서 투표는 할 수 없어요.</small></p>
+      <button id="frozenOk" class="btn btn-primary wide">알겠어요</button>
+    </div>
+  </div>
+
+  <!-- 회의 -->
+  <div id="meeting" class="meeting" hidden>
+    <div class="mt-head">
+      <div class="mt-title" id="mtTitle"></div>
+      <div class="mt-timer" id="mtTimer"></div>
+    </div>
+    <div class="mt-sub" id="mtSub"></div>
+    <div class="mt-grid" id="mtGrid"></div>
+    <div class="mt-vote" id="mtVoteRow">
+      <button id="mtSkip" class="btn btn-ghost">건너뛰기</button>
+      <button id="mtVote" class="btn btn-primary" disabled>친구를 눌러 고르세요</button>
+    </div>
+    <div class="mt-result" id="mtResult" hidden></div>
+    <div class="mt-chat" id="mtChat"></div>
+    <form class="mt-form" id="mtForm" autocomplete="off">
+      <input id="mtInput" maxlength="80" placeholder="채팅으로 의견을 말해요" enterkeyhint="send">
+      <button class="btn btn-primary" type="submit">보내기</button>
+    </form>
+  </div>
+
+  <!-- 게임 끝 -->
+  <div id="overOverlay" class="overlay over-overlay" hidden>
+    <div class="overlay-box over-box" id="overBox">
+      <div class="done-emoji" id="overEmoji"></div>
+      <h2 id="overTitle"></h2>
+      <p id="overReason"></p>
+      <div class="over-imps" id="overImps"></div>
+      <button id="overClose" class="btn btn-primary wide">계속 둘러보기</button>
+      <button id="overLobby" class="btn btn-ghost wide" hidden>대기실로 (다시 하기)</button>
+    </div>
+  </div>
+
   <div id="doneOverlay" class="overlay done-overlay" hidden>
     <div id="confetti" class="confetti"></div>
     <div class="overlay-box done-box">
@@ -178,6 +270,7 @@
   <script src="shared/missions.js"></script>
   <script src="js/avatar.js"></script>
   <script src="js/game.js"></script>
+  <script src="js/mafia.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

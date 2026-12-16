@@ -1,9 +1,9 @@
 /*
  * 미션 마피아 게임 서버
  * - 방 만들기 / 방 코드로 입장 / 재접속
- * - 캐릭터 이미지 전달
- * - 위치 동기화 (초당 15번)
+ * - 캐릭터 이미지 전달, 위치 동기화 (초당 15번)
  * - 미션: 장소 배치, 학생별 미션 나눠 주기, 정답 확인(정답은 서버에만 있음), 반 전체 진행률
+ * - 임포스터 모드: 역할(본인에게만 알림), 얼리기, 방해(정전/통신), 신고·비상 회의, 채팅, 투표, 승패
  * - 테스트용 봇
  */
 const path = require('path');
@@ -14,12 +14,25 @@ const GameMap = require('./public/shared/map.js');
 const Missions = require('./public/shared/missions.js');
 
 const PORT = process.env.PORT || 3000;
+const T = GameMap.TILE;
 const MAX_PLAYERS = 30;          // 한 방 최대 인원
 const MAX_IMAGE_CHARS = 200000;  // 캐릭터 이미지 최대 크기 (약 150KB)
 const TICK_MS = 1000 / 15;       // 위치를 보내는 간격
 const REJOIN_GRACE_MS = 90000;   // 폰 화면이 꺼져도 90초 안에 돌아오면 자리 유지
-const MISSION_RANGE = GameMap.TILE * 2.6; // 미션 장소에서 이 거리 안에서만 답을 받음
-const SUBMIT_COOLDOWN_MS = 1200;          // 틀렸을 때 다시 낼 수 있는 간격
+const MISSION_RANGE = T * 2.6;   // 미션 장소에서 이 거리 안에서만 답을 받음
+const SUBMIT_COOLDOWN_MS = 1200; // 틀렸을 때 다시 낼 수 있는 간격
+const SLACK = T * 1.0;           // 통신 지연을 생각한 거리 여유
+
+// 임포스터 모드 시간 (밀리초). MM_FAST=1 로 실행하면 테스트용으로 10배 빨라짐
+const SPEED = process.env.MM_FAST ? 0.1 : 1;
+const FIRST_FREEZE_MS = 15000 * SPEED;   // 시작하고 처음 얼리기까지
+const FIRST_SABOTAGE_MS = 20000 * SPEED; // 시작하고 처음 방해까지
+const SABOTAGE_COOLDOWN_MS = 35000 * SPEED;
+const SABOTAGE_MAX_MS = 60000;           // 아무도 안 고치면 저절로 끝남
+const EMERGENCY_WAIT_MS = 15000 * SPEED; // 시작/회의 직후에는 비상 버튼 잠김
+const RESULT_SHOW_MS = 6500 * SPEED;     // 투표 결과 보여주는 시간
+const CHAT_GAP_MS = 700;
+
 const COLORS = ['#e5484d', '#3e63dd', '#30a46c', '#f76b15', '#8e4ec6', '#12a594',
   '#d6409f', '#ffc53d', '#0090ff', '#86a3b8', '#a18072', '#46a758'];
 
@@ -32,6 +45,7 @@ const io = new Server(server, { maxHttpBufferSize: 1e6 });
 /** rooms: code -> room */
 const rooms = new Map();
 
+// ───────── 공통 ─────────
 function makeCode() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // 헷갈리는 I, O 제외
   let code;
@@ -53,13 +67,37 @@ function cleanImage(img) {
   return img;
 }
 
+function cleanLook(look) {
+  return look === 'sticker' ? 'sticker' : 'badge';
+}
+
+function cleanSettings(s) {
+  s = s || {};
+  const pick = (v, list, d) => (list.includes(Number(v)) ? Number(v) : d);
+  return {
+    impostors: pick(s.impostors, [0, 1, 2, 3], 0),
+    freezeCd: pick(s.freezeCd, [15, 25, 40], 25),
+    meetingSec: pick(s.meetingSec, [60, 90, 120], 90),
+    spectate: !!s.spectate,
+  };
+}
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const inGame = (room) => room.state !== 'lobby';
+const canAct = (room) => room.state === 'playing';
+const mafia = (room) => room.mode === 'mafia';
+
 function pickColor(room) {
   const used = new Set([...room.players.values()].map((p) => p.color));
   return COLORS.find((c) => !used.has(c)) || COLORS[room.players.size % COLORS.length];
-}
-
-function cleanLook(look) {
-  return look === 'sticker' ? 'sticker' : 'badge';
 }
 
 function publicPlayer(p) {
@@ -79,9 +117,14 @@ function broadcastLobby(room) {
   io.to(room.code).emit('room', lobbyInfo(room));
 }
 
+function emitTo(p, ev, data) {
+  if (p && p.socketId && p.online) io.to(p.socketId).emit(ev, data);
+}
+
 function placeAtSpawn(room) {
-  const pts = GameMap.spawnPoints(room.players.size);
-  [...room.players.values()].forEach((p, i) => {
+  const list = [...room.players.values()];
+  const pts = GameMap.spawnPoints(list.length);
+  list.forEach((p, i) => {
     p.x = pts[i].x; p.y = pts[i].y; p.dir = 1; p.moving = false;
   });
 }
@@ -91,16 +134,31 @@ function chooseNewHost(room) {
   room.hostId = next ? next.id : null;
 }
 
+function resetRoleState(p) {
+  p.role = 'crew';
+  p.alive = true;
+  p.emergencyLeft = 1;
+  p.freezeReadyAt = 0;
+  p.secrets = [];
+  p.visited = new Set();
+  p.stayMs = 0;
+  p.tasks = [];
+}
+
 function removePlayer(room, id) {
   room.players.delete(id);
   if (room.hostId === id) chooseNewHost(room);
   const humans = [...room.players.values()].filter((p) => !p.bot);
   if (humans.length === 0) {
+    if (room.meeting && room.meeting.timer) clearTimeout(room.meeting.timer);
     rooms.delete(room.code);
     return;
   }
   broadcastLobby(room);
-  if (room.state !== 'lobby') broadcastProgress(room);
+  if (inGame(room)) {
+    broadcastProgress(room);
+    if (room.state === 'meeting') maybeEndVoting(room);
+  }
 }
 
 function addPlayer(room, socket, { clientId, name, img, look, bot }) {
@@ -116,61 +174,44 @@ function addPlayer(room, socket, { clientId, name, img, look, bot }) {
     x: 0, y: 0, dir: 1, moving: false,
     lastMove: 0,
   };
+  resetRoleState(p);
   room.players.set(p.id, p);
-  p.tasks = [];
-  if (room.state !== 'lobby') {
+  if (inGame(room)) {
+    // 게임 중에 들어오면 크루원으로 참여
     const sp = GameMap.spawnPoints(1)[0];
     p.x = sp.x; p.y = sp.y;
-    if (room.state === 'playing' && room.missions && !p.bot) assignTasks(room, p);
+    if (room.missions && !p.bot && room.state !== 'finished') assignTasks(room, p);
   }
   return p;
-}
-
-function attach(socket, room, player) {
-  socket.data.code = room.code;
-  socket.data.playerId = player.id;
-  socket.join(room.code);
-  socket.emit('joined', { you: player.id, room: lobbyInfo(room), map: 'school' });
-  if (room.state !== 'lobby') {
-    socket.emit('started', startPayload(room));
-    socket.emit('tasks', publicTasks(room, player));
-  }
-  broadcastLobby(room);
-  if (room.state !== 'lobby') broadcastProgress(room);
 }
 
 function snapshot(room, full) {
   const list = [];
   for (const p of room.players.values()) {
+    if (p.role === 'spectator') continue; // 관전하는 선생님은 안 보임
+    const g = p.alive ? 0 : 1;
     list.push(full
-      ? { id: p.id, x: Math.round(p.x), y: Math.round(p.y), d: p.dir, m: p.moving ? 1 : 0 }
-      : [p.id, Math.round(p.x), Math.round(p.y), p.dir, p.moving ? 1 : 0]);
+      ? { id: p.id, x: Math.round(p.x), y: Math.round(p.y), d: p.dir, m: p.moving ? 1 : 0, g }
+      : [p.id, Math.round(p.x), Math.round(p.y), p.dir, p.moving ? 1 : 0, g]);
   }
   return full ? { t: Date.now(), players: list } : { t: Date.now(), p: list };
 }
 
-
 // ───────── 미션 ─────────
-function shuffle(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
+const RESERVED = Object.values(GameMap.POINTS).map((pt) => ({ x: Math.floor(pt.x / T), y: Math.floor(pt.y / T) }));
 
 // 방 안쪽(벽에서 한 칸 떨어진) 칸 중에서 미션 장소 고르기
 function placeStations(missionList) {
   const used = [];
-  const T = GameMap.TILE;
   const cafe = GameMap.rooms.find((r) => r.spawn);
   for (const m of missionList) {
     const r = GameMap.rooms.find((x) => x.id === m.room);
     const cands = [];
     for (let y = r.y + 1; y < r.y + r.h - 1; y++) {
       for (let x = r.x + 1; x < r.x + r.w - 1; x++) {
-        // 시작 위치(급식실 가운데)와는 떨어뜨리기
+        // 시작 위치(급식실 가운데)와 비상 버튼·고치는 곳과는 떨어뜨리기
         if (r === cafe && Math.abs(x + 0.5 - (r.x + r.w / 2)) < 3.5 && Math.abs(y + 0.5 - (r.y + r.h / 2)) < 2.5) continue;
+        if (RESERVED.some((q) => Math.max(Math.abs(q.x - x), Math.abs(q.y - y)) < 2)) continue;
         cands.push({ x, y });
       }
     }
@@ -205,7 +246,7 @@ function setupMissions(room, text, perPlayer) {
   room.perPlayer = Math.max(1, Math.min(10, Math.round(Number(perPlayer) || 4), missions.length));
   for (const p of room.players.values()) {
     p.tasks = [];
-    if (!p.bot) assignTasks(room, p);
+    if (!p.bot && p.role !== 'spectator') assignTasks(room, p);
   }
   return true;
 }
@@ -241,7 +282,7 @@ function publicTasks(room, p) {
     return {
       mid: m.id, room: m.room, roomName: r.name, type: m.type, question: m.question,
       choices: t.order ? t.order.map((i) => ({ i, text: m.choices[i] })) : null,
-      x: m.x, y: m.y, done: t.done,
+      x: m.x, y: m.y, done: t.done, fake: p.role === 'impostor',
     };
   });
 }
@@ -251,37 +292,325 @@ function publicStations(room) {
   return [...room.missions.values()].map((m) => ({ id: m.id, room: m.room, type: m.type, x: m.x, y: m.y }));
 }
 
-function startPayload(room) {
-  return { ...snapshot(room, true), stations: publicStations(room) };
-}
-
+// 진행률은 크루원(사람) 미션만 셈. 임포스터의 가짜 미션은 빼고
 function progress(room) {
   let done = 0, total = 0;
   for (const p of room.players.values()) {
-    if (p.bot) continue;
+    if (p.bot || p.role !== 'crew') continue;
     total += p.tasks.length;
     done += p.tasks.filter((t) => t.done).length;
   }
   return { done, total };
 }
 
+function humansCount(room) {
+  return [...room.players.values()].filter((p) => !p.bot && p.role !== 'spectator').length;
+}
+
 function broadcastProgress(room) {
   const pr = progress(room);
   io.to(room.code).emit('progress', pr);
-  if (room.state === 'playing' && pr.total > 0 && pr.done >= pr.total) {
-    room.state = 'finished';
-    io.to(room.code).emit('allDone', { total: pr.total, players: [...room.players.values()].filter((p) => !p.bot).length });
-  } else if (room.state === 'finished') {
-    io.to(room.code).emit('allDone', { total: pr.total, players: [...room.players.values()].filter((p) => !p.bot).length });
+  if (mafia(room)) {
+    if (room.state === 'playing') checkWin(room);
+    return;
+  }
+  if (room.state === 'playing' && pr.total > 0 && pr.done >= pr.total) room.state = 'finished';
+  if (room.state === 'finished') io.to(room.code).emit('allDone', { total: pr.total, players: humansCount(room) });
+}
+
+// ───────── 역할 ─────────
+const SECRET_POOL = {
+  action: [
+    { kind: 'freeze', goal: 1, text: '친구 1명 얼리기' },
+    { kind: 'freeze', goal: 2, text: '친구 2명 얼리기', minCrew: 6 },
+  ],
+  sabotage: [
+    { kind: 'lights', goal: 1, text: '정전 일으키기' },
+    { kind: 'comms', goal: 1, text: '통신 방해 일으키기' },
+  ],
+  sneaky: [
+    { kind: 'fake', goal: 2, text: '가짜 미션 2개 하기 (들키지 않게!)' },
+    { kind: 'stay', goal: 15, text: '{room}에 모두 합쳐 15초 머물기' },
+    { kind: 'visit', goal: 4, text: '서로 다른 방 4곳 들르기' },
+    { kind: 'novote', goal: 1, text: '회의에서 표를 한 번도 받지 않기 (끝까지)' },
+  ],
+};
+
+function makeSecrets(crewCount) {
+  const out = [];
+  for (const group of Object.values(SECRET_POOL)) {
+    const options = group.filter((s) => !s.minCrew || crewCount >= s.minCrew);
+    const s = { ...options[Math.floor(Math.random() * options.length)], progress: 0, done: false, failed: false };
+    if (s.kind === 'stay') {
+      const r = GameMap.rooms.filter((x) => !x.spawn)[Math.floor(Math.random() * (GameMap.rooms.length - 1))];
+      s.room = r.id;
+      s.text = s.text.replace('{room}', r.name);
+    }
+    out.push(s);
+  }
+  return out;
+}
+
+function publicSecrets(p) {
+  return (p.secrets || []).map((s) => ({ text: s.text, progress: Math.min(s.progress, s.goal), goal: s.goal, done: s.done, failed: s.failed, kind: s.kind }));
+}
+
+function secretEvent(room, p, kind, amount, absolute) {
+  if (!p || p.role !== 'impostor') return;
+  let changed = false;
+  for (const s of p.secrets) {
+    if (s.kind !== kind || s.done || s.failed) continue;
+    const before = s.progress;
+    s.progress = absolute ? amount : s.progress + amount;
+    if (s.kind !== 'novote' && s.progress >= s.goal) s.done = true;
+    if (s.progress !== before || s.done) changed = true;
+  }
+  if (changed) emitTo(p, 'secrets', publicSecrets(p));
+}
+
+function assignRoles(room, settings) {
+  const players = [...room.players.values()];
+  players.forEach(resetRoleState);
+  const host = room.players.get(room.hostId);
+  if (settings.spectate && host) host.role = 'spectator';
+  const participants = players.filter((p) => p.role !== 'spectator');
+  const candidates = participants.filter((p) => !p.bot);
+  const maxK = Math.max(0, Math.floor((participants.length - 1) / 2));
+  const k = Math.min(settings.impostors, maxK, candidates.length);
+  shuffle(candidates).slice(0, k).forEach((p) => { p.role = 'impostor'; });
+  room.mode = k > 0 ? 'mafia' : 'coop';
+  const crewCount = participants.length - k;
+  players.filter((p) => p.role === 'impostor').forEach((p) => { p.secrets = makeSecrets(crewCount); });
+  if (k < settings.impostors) {
+    return k === 0
+      ? `인원이 적어서 임포스터 없이 협동 모드로 시작했어요. (봇을 넣으면 테스트할 수 있어요)`
+      : `인원이 적어서 임포스터를 ${k}명으로 정했어요.`;
+  }
+  return null;
+}
+
+function roleInfo(room, p) {
+  const mates = p.role === 'impostor'
+    ? [...room.players.values()].filter((x) => x.role === 'impostor' && x.id !== p.id).map((x) => x.id)
+    : [];
+  return { role: p.role, mates, mode: room.mode, impostors: room.impostorCount, settings: room.settings };
+}
+
+function cooldowns(room, p) {
+  const now = Date.now();
+  return {
+    freeze: Math.max(0, p.freezeReadyAt - now),
+    sabotage: room.sabotage ? -1 : Math.max(0, room.sabReadyAt - now),
+  };
+}
+
+function sendCooldowns(room) {
+  for (const p of room.players.values()) if (p.role === 'impostor') emitTo(p, 'cool', cooldowns(room, p));
+}
+
+// 한 사람에게 보내는 비밀 정보 (역할, 내 미션, 비밀 임무)
+function sendPrivate(room, p) {
+  emitTo(p, 'role', roleInfo(room, p));
+  emitTo(p, 'tasks', publicTasks(room, p));
+  if (p.role === 'impostor') {
+    emitTo(p, 'secrets', publicSecrets(p));
+    emitTo(p, 'cool', cooldowns(room, p));
   }
 }
 
+function publicBodies(room) {
+  return [...room.bodies.values()].map((b) => ({ id: b.id, x: Math.round(b.x), y: Math.round(b.y) }));
+}
+
+function publicSabotage(room) {
+  const s = room.sabotage;
+  if (!s) return null;
+  const pt = GameMap.POINTS[s.type];
+  return { type: s.type, x: pt.x, y: pt.y, roomName: pt.name, left: Math.max(0, s.endsAt - Date.now()) };
+}
+
+function startPayload(room) {
+  return {
+    ...snapshot(room, true),
+    stations: publicStations(room),
+    bodies: publicBodies(room),
+    sabotage: publicSabotage(room),
+    mode: room.mode,
+  };
+}
+
+// ───────── 승패 ─────────
+function aliveCount(room, role) {
+  return [...room.players.values()].filter((p) => p.alive && p.role === role).length;
+}
+
+function checkWin(room) {
+  if (!mafia(room) || room.state === 'lobby' || room.state === 'finished') return false;
+  const imp = aliveCount(room, 'impostor');
+  const crew = aliveCount(room, 'crew');
+  const pr = progress(room);
+  if (imp === 0) return gameOver(room, 'crew', 'ejected');
+  if (pr.total > 0 && pr.done >= pr.total) return gameOver(room, 'crew', 'tasks');
+  if (imp >= crew) return gameOver(room, 'impostor', 'outnumber');
+  return false;
+}
+
+function gameOver(room, winner, reason) {
+  room.state = 'finished';
+  if (room.meeting && room.meeting.timer) clearTimeout(room.meeting.timer);
+  room.meeting = null;
+  room.sabotage = null;
+  const impostors = [...room.players.values()].filter((p) => p.role === 'impostor');
+  impostors.forEach((p) => p.secrets.forEach((s) => {
+    if (s.kind === 'novote' && !s.failed) { s.done = true; s.progress = 1; }
+  }));
+  room.over = {
+    winner, reason,
+    roles: [...room.players.values()].filter((p) => p.role !== 'spectator').map((p) => ({ id: p.id, role: p.role, alive: p.alive })),
+    impostors: impostors.map((p) => ({ id: p.id, name: p.name, secrets: publicSecrets(p) })),
+  };
+  io.to(room.code).emit('sabotage', null);
+  io.to(room.code).emit('gameOver', room.over);
+  return true;
+}
+
+// ───────── 회의 ─────────
+function aliveVoters(room) {
+  return [...room.players.values()].filter((p) => p.alive && !p.bot && p.role !== 'spectator');
+}
+
+function publicMeeting(room) {
+  const m = room.meeting;
+  return {
+    reason: m.reason, byName: m.byName, bodyName: m.bodyName,
+    left: Math.max(0, m.endsAt - Date.now()),
+    voted: [...m.votes.keys()],
+    players: [...room.players.values()].filter((p) => p.role !== 'spectator').map((p) => ({ id: p.id, alive: p.alive })),
+  };
+}
+
+function startMeeting(room, reason, by, body) {
+  room.state = 'meeting';
+  if (room.sabotage) { room.sabotage = null; io.to(room.code).emit('sabotage', null); }
+  const bodyPlayer = body ? room.players.get(body.id) : null;
+  const ms = room.settings.meetingSec * 1000;
+  room.meeting = {
+    reason, byName: by.name, bodyName: bodyPlayer ? bodyPlayer.name : (body ? '친구' : null),
+    endsAt: Date.now() + ms, votes: new Map(), chat: [],
+  };
+  room.meeting.timer = setTimeout(() => endMeeting(room), ms);
+  for (const p of room.players.values()) p.moving = false;
+  io.to(room.code).emit('meeting', publicMeeting(room));
+}
+
+function maybeEndVoting(room) {
+  if (room.state !== 'meeting' || !room.meeting) return;
+  const voters = aliveVoters(room);
+  if (voters.length && voters.every((p) => room.meeting.votes.has(p.id))) endMeeting(room);
+}
+
+function endMeeting(room) {
+  const m = room.meeting;
+  if (!m || room.state !== 'meeting') return;
+  clearTimeout(m.timer);
+  const tally = new Map();
+  for (const target of m.votes.values()) tally.set(target, (tally.get(target) || 0) + 1);
+  let max = 0, top = [];
+  for (const [target, n] of tally) {
+    if (n > max) { max = n; top = [target]; } else if (n === max) top.push(target);
+  }
+  const ejectedId = top.length === 1 && top[0] !== 'skip' ? top[0] : null;
+  const ejected = ejectedId ? room.players.get(ejectedId) : null;
+  if (ejected) { ejected.alive = false; ejected.moving = false; }
+  // 표를 받은 임포스터는 '표 안 받기' 비밀 임무 실패
+  for (const target of tally.keys()) {
+    const p = room.players.get(target);
+    if (p && p.role === 'impostor') {
+      let changed = false;
+      p.secrets.forEach((s) => { if (s.kind === 'novote' && !s.failed) { s.failed = true; changed = true; } });
+      if (changed) emitTo(p, 'secrets', publicSecrets(p));
+    }
+  }
+  room.state = 'result';
+  const result = {
+    votes: [...m.votes].map(([voter, target]) => ({ voter, target })),
+    ejected: ejected ? ejected.id : null,
+    ejectedName: ejected ? ejected.name : null,
+    wasImpostor: ejected ? ejected.role === 'impostor' : null,
+    tie: top.length > 1,
+    impostorsLeft: aliveCount(room, 'impostor'),
+  };
+  m.result = result;
+  io.to(room.code).emit('meetingResult', result);
+  setTimeout(() => {
+    if (room.state !== 'result') return;
+    if (checkWin(room)) return;
+    resumeAfterMeeting(room);
+  }, RESULT_SHOW_MS);
+}
+
+function resumeAfterMeeting(room) {
+  const now = Date.now();
+  room.state = 'playing';
+  room.meeting = null;
+  room.bodies.clear();
+  placeAtSpawn(room);
+  room.meetingReadyAt = now + EMERGENCY_WAIT_MS;
+  room.sabReadyAt = now + SABOTAGE_COOLDOWN_MS;
+  for (const p of room.players.values()) {
+    if (p.role === 'impostor') p.freezeReadyAt = now + room.settings.freezeCd * 1000 * SPEED;
+  }
+  io.to(room.code).emit('resume', startPayload(room));
+  sendCooldowns(room);
+}
+
+function sendChatHistory(room, p) {
+  if (!room.meeting) return;
+  const seeGhosts = !p.alive || p.role === 'spectator';
+  emitTo(p, 'chatHistory', room.meeting.chat.filter((c) => !c.ghost || seeGhosts));
+}
+
+// ───────── 방해 ─────────
+function endSabotage(room, byName) {
+  if (!room.sabotage) return;
+  room.sabotage = null;
+  room.sabReadyAt = Date.now() + SABOTAGE_COOLDOWN_MS;
+  io.to(room.code).emit('sabotage', null);
+  if (byName) io.to(room.code).emit('notice', `${byName}이(가) 고쳤어요!`);
+  sendCooldowns(room);
+}
+
+// ───────── 입장 ─────────
+function attach(socket, room, player) {
+  socket.data.code = room.code;
+  socket.data.playerId = player.id;
+  socket.join(room.code);
+  socket.emit('joined', { you: player.id, room: lobbyInfo(room), map: 'school' });
+  broadcastLobby(room);
+  if (!inGame(room)) return;
+  socket.emit('started', startPayload(room));
+  sendPrivate(room, player);
+  if (room.state === 'meeting') { socket.emit('meeting', publicMeeting(room)); sendChatHistory(room, player); }
+  if (room.state === 'result' && room.meeting) socket.emit('meetingResult', room.meeting.result);
+  if (room.state === 'finished' && mafia(room) && room.over) socket.emit('gameOver', room.over);
+  broadcastProgress(room);
+}
+
 io.on('connection', (socket) => {
+  const ctx = () => {
+    const room = rooms.get(socket.data.code);
+    const p = room && room.players.get(socket.data.playerId);
+    return { room, p };
+  };
+
   socket.on('createRoom', (data, ack) => {
     if (typeof ack !== 'function') return;
     const clientId = String((data && data.clientId) || socket.id).slice(0, 40);
     const code = makeCode();
-    const room = { code, hostId: clientId, state: 'lobby', players: new Map(), botCount: 0 };
+    const room = {
+      code, hostId: clientId, state: 'lobby', players: new Map(), botCount: 0,
+      mode: 'coop', settings: cleanSettings(), bodies: new Map(), sabotage: null, meeting: null,
+    };
     rooms.set(code, room);
     const p = addPlayer(room, socket, { clientId, name: data && data.name, img: data && data.img, look: data && data.look });
     ack({ ok: true });
@@ -316,75 +645,189 @@ io.on('connection', (socket) => {
   });
 
   socket.on('startGame', (data) => {
-    const room = rooms.get(socket.data.code);
-    if (!room || room.hostId !== socket.data.playerId) return;
+    const { room } = ctx();
+    if (!room || room.hostId !== socket.data.playerId || room.state !== 'lobby') return;
+    const settings = cleanSettings(data && data.settings);
+    const note = assignRoles(room, settings);
+    room.settings = settings;
+    room.impostorCount = [...room.players.values()].filter((p) => p.role === 'impostor').length;
     const text = String((data && data.missionsText) || '').slice(0, 30000);
     if (!setupMissions(room, text, data && data.perPlayer)) {
       socket.emit('startError', '미션이 하나도 없어요. 미션 만들기에서 미션을 적어 주세요.');
       return;
     }
+    const now = Date.now();
     room.state = 'playing';
+    room.bodies = new Map();
+    room.sabotage = null;
+    room.meeting = null;
+    room.over = null;
+    room.sabReadyAt = now + FIRST_SABOTAGE_MS;
+    room.meetingReadyAt = now + EMERGENCY_WAIT_MS;
+    for (const p of room.players.values()) if (p.role === 'impostor') p.freezeReadyAt = now + FIRST_FREEZE_MS;
     placeAtSpawn(room);
     broadcastLobby(room);
     io.to(room.code).emit('started', startPayload(room));
-    for (const p of room.players.values()) {
-      if (p.socketId && p.online) io.to(p.socketId).emit('tasks', publicTasks(room, p));
-    }
+    for (const p of room.players.values()) sendPrivate(room, p);
+    if (note) socket.emit('notice', note);
     broadcastProgress(room);
   });
 
   socket.on('submit', (data, ack) => {
     if (typeof ack !== 'function') return;
-    const room = rooms.get(socket.data.code);
-    if (!room || room.state === 'lobby' || !room.missions) return ack({ ok: false, error: '지금은 미션을 할 수 없어요.' });
-    const p = room.players.get(socket.data.playerId);
-    const task = p && p.tasks.find((t) => t.mid === String(data && data.mid));
+    const { room, p } = ctx();
+    if (!room || !p || !room.missions || !(room.state === 'playing' || room.state === 'finished')) {
+      return ack({ ok: false, error: '지금은 미션을 할 수 없어요.' });
+    }
+    const task = p.tasks.find((t) => t.mid === String(data && data.mid));
     if (!task) return ack({ ok: false, error: '내 미션이 아니에요.' });
     if (task.done) return ack({ ok: true, correct: true, already: true });
     const m = room.missions.get(task.mid);
-    if (Math.hypot(p.x - m.x, p.y - m.y) > MISSION_RANGE) return ack({ ok: false, error: '미션 장소에 가까이 가서 풀어 주세요.' });
+    if (dist(p, m) > MISSION_RANGE) return ack({ ok: false, error: '미션 장소에 가까이 가서 풀어 주세요.' });
     const now = Date.now();
     if (now - (p.lastSubmit || 0) < SUBMIT_COOLDOWN_MS) return ack({ ok: false, error: '잠깐만 기다렸다가 다시 해 보세요.' });
     p.lastSubmit = now;
     if (!Missions.checkAnswer(m, data.answer)) return ack({ ok: true, correct: false });
     task.done = true;
-    ack({ ok: true, correct: true, after: m.after });
+    const fake = p.role === 'impostor';
+    ack({ ok: true, correct: true, after: m.after, fake });
     socket.emit('tasks', publicTasks(room, p));
-    broadcastProgress(room);
+    if (fake) secretEvent(room, p, 'fake', 1);
+    else broadcastProgress(room);
+  });
+
+  // ── 임포스터: 얼리기
+  socket.on('freeze', (data) => {
+    const { room, p } = ctx();
+    if (!room || !p || !canAct(room) || !mafia(room)) return;
+    if (p.role !== 'impostor' || !p.alive) return;
+    const now = Date.now();
+    if (now < p.freezeReadyAt) return emitTo(p, 'cool', cooldowns(room, p));
+    const target = room.players.get(String(data && data.target));
+    if (!target || !target.alive || target.role !== 'crew') return;
+    if (dist(p, target) > GameMap.FREEZE_RANGE + SLACK) return emitTo(p, 'notice', '조금 더 가까이 가야 해요.');
+    target.alive = false;
+    target.moving = false;
+    room.bodies.set(target.id, { id: target.id, x: target.x, y: target.y });
+    p.freezeReadyAt = now + room.settings.freezeCd * 1000 * SPEED;
+    emitTo(p, 'cool', cooldowns(room, p));
+    emitTo(target, 'frozen', {});
+    io.to(room.code).emit('bodies', publicBodies(room));
+    secretEvent(room, p, 'freeze', 1);
+    checkWin(room);
+  });
+
+  // ── 임포스터: 방해
+  socket.on('sabotage', (data) => {
+    const { room, p } = ctx();
+    if (!room || !p || !canAct(room) || !mafia(room)) return;
+    if (p.role !== 'impostor' || !p.alive) return;
+    const type = data && data.type;
+    if (!['lights', 'comms'].includes(type)) return;
+    if (room.sabotage || Date.now() < room.sabReadyAt) return emitTo(p, 'cool', cooldowns(room, p));
+    room.sabotage = { type, endsAt: Date.now() + SABOTAGE_MAX_MS };
+    io.to(room.code).emit('sabotage', publicSabotage(room));
+    secretEvent(room, p, type, 1);
+    sendCooldowns(room);
+  });
+
+  // ── 고치기 (살아 있는 누구나)
+  socket.on('fix', () => {
+    const { room, p } = ctx();
+    if (!room || !p || !canAct(room) || !room.sabotage || !p.alive || p.role === 'spectator') return;
+    const pt = GameMap.POINTS[room.sabotage.type];
+    if (dist(p, pt) > GameMap.USE_RANGE + SLACK) return emitTo(p, 'notice', '고치는 곳에 더 가까이 가 주세요.');
+    endSabotage(room, p.name);
+  });
+
+  // ── 신고
+  socket.on('report', (data) => {
+    const { room, p } = ctx();
+    if (!room || !p || !canAct(room) || !mafia(room) || !p.alive || p.role === 'spectator') return;
+    const body = room.bodies.get(String(data && data.body));
+    if (!body) return;
+    if (dist(p, body) > GameMap.REPORT_RANGE + SLACK) return emitTo(p, 'notice', '조금 더 가까이 가야 해요.');
+    startMeeting(room, 'report', p, body);
+  });
+
+  // ── 비상 회의
+  socket.on('emergency', () => {
+    const { room, p } = ctx();
+    if (!room || !p || !canAct(room) || !mafia(room) || !p.alive || p.role === 'spectator') return;
+    if (p.emergencyLeft <= 0) return emitTo(p, 'notice', '비상 회의는 한 번만 열 수 있어요.');
+    const wait = room.meetingReadyAt - Date.now();
+    if (wait > 0) return emitTo(p, 'notice', `${Math.ceil(wait / 1000)}초 뒤에 누를 수 있어요.`);
+    if (dist(p, GameMap.POINTS.emergency) > GameMap.USE_RANGE + SLACK) return;
+    p.emergencyLeft -= 1;
+    startMeeting(room, 'emergency', p, null);
+  });
+
+  // ── 회의 채팅
+  socket.on('chat', (text) => {
+    const { room, p } = ctx();
+    if (!room || !p || room.state !== 'meeting' || !room.meeting || p.role === 'spectator') return;
+    const now = Date.now();
+    if (now - (p.lastChat || 0) < CHAT_GAP_MS) return;
+    const clean = String(text || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!clean) return;
+    p.lastChat = now;
+    const msg = { id: p.id, name: p.name, color: p.color, text: clean, ghost: !p.alive, t: now };
+    room.meeting.chat.push(msg);
+    if (room.meeting.chat.length > 300) room.meeting.chat.shift();
+    if (p.alive) io.to(room.code).emit('chat', msg);
+    else for (const q of room.players.values()) if (!q.alive || q.role === 'spectator') emitTo(q, 'chat', msg);
+  });
+
+  // ── 투표
+  socket.on('vote', (target) => {
+    const { room, p } = ctx();
+    if (!room || !p || room.state !== 'meeting' || !room.meeting) return;
+    if (!p.alive || p.bot || p.role === 'spectator' || room.meeting.votes.has(p.id)) return;
+    const t = String(target);
+    if (t !== 'skip') {
+      const tp = room.players.get(t);
+      if (!tp || !tp.alive || tp.role === 'spectator') return;
+    }
+    room.meeting.votes.set(p.id, t);
+    io.to(room.code).emit('voted', { id: p.id });
+    maybeEndVoting(room);
   });
 
   socket.on('backToLobby', () => {
-    const room = rooms.get(socket.data.code);
+    const { room } = ctx();
     if (!room || room.hostId !== socket.data.playerId) return;
+    if (room.meeting && room.meeting.timer) clearTimeout(room.meeting.timer);
     room.state = 'lobby';
     room.missions = null;
-    for (const p of room.players.values()) p.tasks = [];
+    room.meeting = null;
+    room.sabotage = null;
+    room.bodies = new Map();
+    room.mode = 'coop';
+    for (const p of room.players.values()) resetRoleState(p);
     broadcastLobby(room);
     io.to(room.code).emit('lobby');
   });
 
   socket.on('addBot', () => {
-    const room = rooms.get(socket.data.code);
+    const { room } = ctx();
     if (!room || room.hostId !== socket.data.playerId) return;
     if (room.players.size >= MAX_PLAYERS) return;
     room.botCount += 1;
     const p = addPlayer(room, null, { clientId: `bot-${room.botCount}-${Date.now()}`, name: `봇${room.botCount}`, bot: true });
-    if (room.state === 'lobby') { p.x = 0; p.y = 0; }
+    if (!inGame(room)) { p.x = 0; p.y = 0; }
     broadcastLobby(room);
   });
 
   socket.on('removeBots', () => {
-    const room = rooms.get(socket.data.code);
-    if (!room || room.hostId !== socket.data.playerId) return;
+    const { room } = ctx();
+    if (!room || room.hostId !== socket.data.playerId || inGame(room)) return;
     for (const p of [...room.players.values()]) if (p.bot) room.players.delete(p.id);
     broadcastLobby(room);
   });
 
   socket.on('move', (m) => {
-    const room = rooms.get(socket.data.code);
-    if (!room || room.state === 'lobby' || !m) return;
-    const p = room.players.get(socket.data.playerId);
-    if (!p) return;
+    const { room, p } = ctx();
+    if (!room || !p || !m || !(room.state === 'playing' || room.state === 'finished')) return;
     const x = Number(m.x), y = Number(m.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     // 너무 멀리 순간이동하는 값은 무시 (간단한 치팅 방지)
@@ -400,10 +843,8 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    const room = rooms.get(socket.data.code);
-    if (!room) return;
-    const p = room.players.get(socket.data.playerId);
-    if (!p || p.socketId !== socket.id) return;
+    const { room, p } = ctx();
+    if (!room || !p || p.socketId !== socket.id) return;
     p.online = false;
     p.moving = false;
     if (room.hostId === p.id) chooseNewHost(room);
@@ -421,10 +862,10 @@ function updateBots(room, dt) {
     if (!p.bot) continue;
     if (!p.target || Math.random() < 0.002) p.target = GameMap.randomFloorPoint();
     const dx = p.target.x - p.x, dy = p.target.y - p.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 8) { p.target = null; p.moving = false; continue; }
+    const d = Math.hypot(dx, dy);
+    if (d < 8) { p.target = null; p.moving = false; continue; }
     const step = GameMap.PLAYER_SPEED * 0.8 * dt;
-    const next = GameMap.moveWithCollision(p.x, p.y, (dx / dist) * step, (dy / dist) * step, GameMap.PLAYER_RADIUS);
+    const next = GameMap.moveWithCollision(p.x, p.y, (dx / d) * step, (dy / d) * step, GameMap.PLAYER_RADIUS);
     if (Math.abs(next.x - p.x) + Math.abs(next.y - p.y) < step * 0.2) {
       p.stuck = (p.stuck || 0) + 1;
       if (p.stuck > 20) { p.target = null; p.stuck = 0; }
@@ -434,14 +875,37 @@ function updateBots(room, dt) {
   }
 }
 
+// 임포스터 비밀 임무 중 '머물기', '들르기' 확인
+function updateSecrets(room, dt) {
+  for (const p of room.players.values()) {
+    if (p.role !== 'impostor' || !p.alive || !p.secrets.length) continue;
+    const r = GameMap.roomAt(p.x, p.y);
+    if (!r) continue;
+    if (!p.visited.has(r.id)) {
+      p.visited.add(r.id);
+      secretEvent(room, p, 'visit', p.visited.size, true);
+    }
+    const stay = p.secrets.find((s) => s.kind === 'stay' && s.room === r.id && !s.done);
+    if (stay) {
+      p.stayMs += dt * 1000;
+      const sec = Math.floor(p.stayMs / 1000);
+      if (sec !== stay.progress) secretEvent(room, p, 'stay', sec, true);
+    }
+  }
+}
+
 let last = Date.now();
 setInterval(() => {
   const now = Date.now();
   const dt = (now - last) / 1000;
   last = now;
   for (const room of rooms.values()) {
-    if (room.state === 'lobby') continue;
+    if (!(room.state === 'playing' || room.state === 'finished')) continue;
     updateBots(room, dt);
+    if (room.state === 'playing' && mafia(room)) {
+      updateSecrets(room, dt);
+      if (room.sabotage && now > room.sabotage.endsAt) endSabotage(room, null);
+    }
     io.to(room.code).volatile.emit('s', snapshot(room, false));
   }
 }, TICK_MS);
