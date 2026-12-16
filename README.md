@@ -92,9 +92,9 @@
 
 서버 코드와 게임 화면이 한 덩어리라서 **Render 서비스 하나만** 만들면 됩니다.
 
-1. **GitHub에 올리기**
-   - [github.com](https://github.com)에 가입하고 새 저장소(Repository)를 만듭니다. 비공개(Private)로 해도 됩니다.
-   - "uploading an existing file"을 눌러 이 폴더의 파일을 끌어다 놓습니다. `node_modules` 폴더는 올리지 않습니다.
+1. **GitHub 저장소**
+   - 코드는 [github.com/nerburiya/mission-mafia](https://github.com/nerburiya/mission-mafia)에 있습니다.
+   - 새로 만들 때는 저장소를 만들고 이 폴더를 git으로 올립니다. `node_modules`는 `.gitignore`에 있어서 올라가지 않습니다.
 2. **Render에 연결하기**
    - [render.com](https://render.com)에 GitHub 계정으로 가입합니다.
    - New → Web Service → 방금 만든 저장소를 고릅니다.
@@ -106,7 +106,12 @@
    - 무료 서버는 15분 동안 아무도 안 쓰면 잠듭니다. 깨어나는 데 1분쯤 걸리니 **수업 5분 전에 주소를 한 번 열어 두세요.**
    - 서버가 잠들거나 다시 켜지면 만들어 둔 방은 사라집니다. 방은 수업 시작할 때 새로 만드세요.
    - 늘 켜 두고 싶으면 유료 요금제(월 몇 달러)로 바꾸면 됩니다.
-4. **코드를 고친 뒤**: GitHub에 파일을 다시 올리면 Render가 자동으로 새 버전을 배포합니다.
+4. **코드를 고친 뒤**: 아래처럼 커밋하고 푸시하면 Render가 자동으로 새 버전을 배포합니다.
+   ```
+   git add -A
+   git commit -m "고친 내용"
+   git push
+   ```
 
 https 주소에서는 게임 중에 폰 화면이 저절로 꺼지지 않도록 막아 줍니다.
 
@@ -169,6 +174,7 @@ public/
 
 `server.js` 맨 위에서 시간을 바꿀 수 있습니다.
 - `FIRST_FREEZE_MS`: 시작하고 처음 얼리기까지 (15초)
+- `FIRST_SABOTAGE_MS`: 시작하고 처음 방해까지 (20초)
 - `SABOTAGE_COOLDOWN_MS`: 방해 다시 쓰기까지 (35초)
 - `EMERGENCY_WAIT_MS`: 비상 버튼 잠김 (15초)
 
