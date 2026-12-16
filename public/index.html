@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#151827">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>미션 마피아</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- 1. 시작 화면: 이름 + 캐릭터 만들기 + 입장 -->
+  <section id="home" class="screen active">
+    <header class="title">
+      <h1>미션 마피아</h1>
+      <p>내 캐릭터로 학교를 탐험해요</p>
+    </header>
+
+    <div class="card">
+      <label class="step" for="name">1. 내 이름</label>
+      <input id="name" type="text" maxlength="10" placeholder="게임에서 보일 이름" autocomplete="off">
+    </div>
+
+    <div class="card">
+      <div class="step">2. 내 캐릭터</div>
+      <div class="maker">
+        <canvas id="editor" class="editor"></canvas>
+        <div class="preview-box">
+          <canvas id="preview" class="preview"></canvas>
+          <span class="preview-label">게임 속 모습</span>
+        </div>
+      </div>
+      <label class="btn btn-ghost file-btn">
+        그림 고르기
+        <input id="file" type="file" accept="image/*" hidden>
+      </label>
+      <p class="note">좋아하는 캐릭터 그림을 올려요. 내 얼굴 사진은 올리지 않아요.</p>
+
+      <div class="controls" id="editControls" hidden>
+        <div class="seg" role="radiogroup">
+          <button type="button" class="seg-btn on" data-look="badge">얼굴 배지</button>
+          <button type="button" class="seg-btn" data-look="sticker">스티커</button>
+        </div>
+        <label class="row">크기
+          <input id="zoom" type="range" min="0.3" max="4" step="0.01" value="1">
+        </label>
+        <label class="row check">
+          <input id="removeBg" type="checkbox"> 배경 지우기
+        </label>
+        <label class="row" id="tolRow" hidden>지우는 정도
+          <input id="tol" type="range" min="8" max="120" step="1" value="40">
+        </label>
+        <p class="note">그림을 손가락으로 끌어서 위치를 맞추고, 두 손가락으로 크기를 바꿀 수 있어요.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="step">3. 방 들어가기</div>
+      <div class="join">
+        <input id="code" type="text" maxlength="4" placeholder="방 코드" autocomplete="off" autocapitalize="characters">
+        <button id="joinBtn" class="btn btn-primary">입장하기</button>
+      </div>
+      <div class="or"><span>또는</span></div>
+      <button id="createBtn" class="btn btn-ghost wide">새 방 만들기 (선생님)</button>
+      <p id="homeError" class="error" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- 2. 대기실 -->
+  <section id="lobby" class="screen">
+    <div class="lobby-top">
+      <div class="code-label">방 코드</div>
+      <div id="roomCode" class="room-code">----</div>
+      <button id="shareBtn" class="btn btn-small">입장 링크 복사</button>
+    </div>
+    <div class="lobby-count"><span id="lobbyCount">0</span>명 입장</div>
+    <div id="playerGrid" class="player-grid"></div>
+    <div class="lobby-bottom">
+      <div id="hostControls" hidden>
+        <button id="startBtn" class="btn btn-primary wide">게임 시작</button>
+        <div class="bot-row">
+          <button id="addBotBtn" class="btn btn-small">테스트 봇 +1</button>
+          <button id="removeBotsBtn" class="btn btn-small">봇 모두 빼기</button>
+        </div>
+      </div>
+      <p id="waitText" class="wait">방장이 게임을 시작하기를 기다리는 중…</p>
+      <button id="leaveBtn" class="btn btn-text">나가기</button>
+    </div>
+  </section>
+
+  <!-- 3. 게임 화면 -->
+  <section id="game" class="screen">
+    <canvas id="gameCanvas"></canvas>
+    <div class="hud">
+      <div class="chip" id="hudRoom">----</div>
+      <div class="chip chip-place" id="hudPlace">📍</div>
+      <button class="chip chip-btn" id="toLobbyBtn" hidden>대기실로</button>
+    </div>
+    <div class="move-hint" id="moveHint">화면을 누른 채로 끌면 움직여요</div>
+  </section>
+
+  <div id="connOverlay" class="overlay" hidden>
+    <div class="overlay-box">연결이 끊겼어요.<br>다시 연결하는 중…</div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="shared/map.js"></script>
+  <script src="js/avatar.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

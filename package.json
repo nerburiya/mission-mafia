@@ -1,0 +1,17 @@
+{
+  "name": "mission-mafia",
+  "version": "0.2.0",
+  "description": "교실용 미션 마피아 게임 (1~2단계 프로토타입)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "socket.io": "^4.8.4"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true
+}
