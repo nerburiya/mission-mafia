@@ -1,7 +1,7 @@
 {
   "name": "mission-mafia",
   "version": "0.2.0",
-  "description": "교실용 미션 마피아 게임 (1~2단계 프로토타입)",
+  "description": "교실용 미션 마피아 게임 (추억 미션 + 임포스터 모드)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
