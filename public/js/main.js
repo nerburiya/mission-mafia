@@ -126,7 +126,12 @@
   $('createBtn').addEventListener('click', () => {
     $('homeError').textContent = '';
     if (!validName()) return;
-    socket.emit('createRoom', profile(), (res) => { if (!res.ok) $('homeError').textContent = res.error; });
+    const password = prompt('선생님 비밀번호를 입력하세요');
+    if (password === null) return;
+    socket.emit('createRoom', { ...profile(), password }, (res) => {
+      if (!res.ok) { $('homeError').textContent = res.error; return; }
+      if (res.missions) store.set('mm_class', res.missions); // 선생님 기기에만 저장됨
+    });
   });
 
   function join() {
@@ -288,7 +293,8 @@
 
 
   // ───────── 미션 만들기 (선생님 기기에 저장) ─────────
-  function missionsText() { return store.get('mm_missions') || Missions.EXAMPLE; }
+  function defaultMissions() { return store.get('mm_class') || Missions.EXAMPLE; }
+  function missionsText() { return store.get('mm_missions') || defaultMissions(); }
   function perPlayer() { return Math.max(1, Math.min(10, parseInt(store.get('mm_per') || '4', 10) || 4)); }
   function updateMissionBtn() {
     const n = Missions.parseMissions(missionsText()).missions.length;
@@ -351,7 +357,7 @@
   $('edPer').addEventListener('input', renderEditorPreview);
   $('edReset').addEventListener('click', () => {
     if (!confirmReset()) return;
-    $('edText').value = Missions.EXAMPLE;
+    $('edText').value = defaultMissions();
     renderEditorPreview();
   });
   let resetArmed = 0;

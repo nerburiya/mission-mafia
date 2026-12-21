@@ -7,6 +7,7 @@
  * - 테스트용 봇
  */
 const path = require('path');
+const fs = require('fs');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
@@ -15,6 +16,16 @@ const Missions = require('./public/shared/missions.js');
 
 const PORT = process.env.PORT || 3000;
 const T = GameMap.TILE;
+// 방 만들기 비밀번호와 우리 반 퀴즈(정답 포함)는 저장소(GitHub)에 넣지 않음
+//   ROOM_PASSWORD : 환경 변수. 없으면 아무나 방을 만들 수 있음
+//   class-missions.txt : Render Secret File(/etc/secrets) 또는 이 폴더에 둠. 학생 폰으로는 안 감
+const ROOM_PASSWORD = process.env.ROOM_PASSWORD || '';
+const CLASS_MISSIONS = (() => {
+  for (const dir of ['/etc/secrets', __dirname]) {
+    try { return fs.readFileSync(path.join(dir, 'class-missions.txt'), 'utf8'); } catch (e) { /* 다음 곳 */ }
+  }
+  return '';
+})();
 const MAX_PLAYERS = 30;          // 한 방 최대 인원
 const MAX_IMAGE_CHARS = 200000;  // 캐릭터 이미지 최대 크기 (약 150KB)
 const TICK_MS = 1000 / 15;       // 위치를 보내는 간격
@@ -618,6 +629,8 @@ io.on('connection', (socket) => {
 
   socket.on('createRoom', (data, ack) => {
     if (typeof ack !== 'function') return;
+    // ponytail: 4자리라 마음먹고 계속 넣어 보면 뚫림. 필요하면 틀린 횟수 제한 추가
+    if (ROOM_PASSWORD && String((data && data.password) || '') !== ROOM_PASSWORD) return ack({ ok: false, error: '비밀번호가 틀렸어요.' });
     const clientId = String((data && data.clientId) || socket.id).slice(0, 40);
     const code = makeCode();
     const room = {
@@ -626,7 +639,7 @@ io.on('connection', (socket) => {
     };
     rooms.set(code, room);
     const p = addPlayer(room, socket, { clientId, name: data && data.name, img: data && data.img, look: data && data.look });
-    ack({ ok: true });
+    ack({ ok: true, missions: CLASS_MISSIONS });
     attach(socket, room, p);
   });
 
