@@ -200,11 +200,23 @@ function snapshot(room, full) {
 // ───────── 미션 ─────────
 const RESERVED = Object.values(GameMap.POINTS).map((pt) => ({ x: Math.floor(pt.x / T), y: Math.floor(pt.y / T) }));
 
+// 히든 미션을 숨기는 곳: 복도 끝과 방 구석 (칸 위치). 게임마다 이 중 하나를 고름
+const HIDE_SPOTS = [[48, 18], [5, 18], [3, 33], [48, 33], [48, 3], [3, 3], [29, 33], [20, 33]];
+const HIDDEN_FIND_RANGE = T * 1.2; // 이만큼 가까이 밟아야 찾음
+const isHidden = (m) => m.room === 'hidden';
+
 // 방 안쪽(벽에서 한 칸 떨어진) 칸 중에서 미션 장소 고르기
 function placeStations(missionList) {
   const used = [];
   const cafe = GameMap.rooms.find((r) => r.spawn);
+  const spots = shuffle(HIDE_SPOTS.slice());
   for (const m of missionList) {
+    if (isHidden(m)) {
+      const [x, y] = spots.length ? spots.pop() : HIDE_SPOTS[0];
+      m.x = x * T + T / 2;
+      m.y = y * T + T / 2;
+      continue;
+    }
     const r = GameMap.rooms.find((x) => x.id === m.room);
     const cands = [];
     for (let y = r.y + 1; y < r.y + r.h - 1; y++) {
@@ -233,7 +245,7 @@ function setupMissions(room, text, perPlayer) {
   if (!missions.length) return false;
   // '아무데나' 미션은 미션이 적은 방부터 채움
   const count = Object.fromEntries(GameMap.rooms.map((r) => [r.id, 0]));
-  missions.forEach((m) => { if (m.room !== 'any') count[m.room]++; });
+  missions.forEach((m) => { if (m.room !== 'any' && !isHidden(m)) count[m.room]++; });
   shuffle(missions.filter((m) => m.room === 'any')).forEach((m) => {
     const min = Math.min(...Object.values(count));
     const choices = Object.keys(count).filter((k) => count[k] === min);
@@ -253,7 +265,7 @@ function setupMissions(room, text, perPlayer) {
 
 // 학생마다 미션 나눠 주기: 여러 방을 돌아다니게, 모든 미션이 고르게 쓰이게
 function assignTasks(room, p) {
-  const list = [...room.missions.values()];
+  const list = [...room.missions.values()].filter((m) => !isHidden(m));
   const k = Math.min(room.perPlayer, list.length);
   const chosen = [];
   const usedRooms = new Set();
@@ -280,7 +292,7 @@ function publicTasks(room, p) {
     const m = room.missions.get(t.mid);
     const r = GameMap.rooms.find((x) => x.id === m.room);
     return {
-      mid: m.id, room: m.room, roomName: r.name, type: m.type, question: m.question,
+      mid: m.id, room: m.room, roomName: r ? r.name : '🔍 히든', type: m.type, question: m.question,
       choices: t.order ? t.order.map((i) => ({ i, text: m.choices[i] })) : null,
       x: m.x, y: m.y, done: t.done, fake: p.role === 'impostor',
     };
@@ -289,7 +301,7 @@ function publicTasks(room, p) {
 
 function publicStations(room) {
   if (!room.missions) return [];
-  return [...room.missions.values()].map((m) => ({ id: m.id, room: m.room, type: m.type, x: m.x, y: m.y }));
+  return [...room.missions.values()].filter((m) => !isHidden(m)).map((m) => ({ id: m.id, room: m.room, type: m.type, x: m.x, y: m.y }));
 }
 
 // 진행률은 크루원(사람) 미션만 셈. 임포스터의 가짜 미션은 빼고
@@ -297,8 +309,9 @@ function progress(room) {
   let done = 0, total = 0;
   for (const p of room.players.values()) {
     if (p.bot || p.role !== 'crew') continue;
-    total += p.tasks.length;
-    done += p.tasks.filter((t) => t.done).length;
+    const tasks = p.tasks.filter((t) => !t.hidden);
+    total += tasks.length;
+    done += tasks.filter((t) => t.done).length;
   }
   return { done, total };
 }
@@ -692,6 +705,7 @@ io.on('connection', (socket) => {
     const fake = p.role === 'impostor';
     ack({ ok: true, correct: true, after: m.after, fake });
     socket.emit('tasks', publicTasks(room, p));
+    if (task.hidden) return io.to(room.code).emit('notice', `🔍 ${p.name}이(가) 히든 퀴즈를 풀었어요!`);
     if (fake) secretEvent(room, p, 'fake', 1);
     else broadcastProgress(room);
   });
@@ -894,6 +908,21 @@ function updateSecrets(room, dt) {
   }
 }
 
+// 히든 미션 자리를 밟은 사람에게만 그 미션을 줌
+function findHidden(room) {
+  if (room.state !== 'playing' || !room.missions) return;
+  for (const m of room.missions.values()) {
+    if (!isHidden(m)) continue;
+    for (const p of room.players.values()) {
+      if (p.bot || p.role === 'spectator' || !p.tasks || p.tasks.some((t) => t.mid === m.id)) continue;
+      if (dist(p, m) > HIDDEN_FIND_RANGE) continue;
+      p.tasks.push({ mid: m.id, done: false, hidden: true, order: m.type === 'choice' ? shuffle(m.choices.map((_, i) => i)) : null });
+      emitTo(p, 'tasks', publicTasks(room, p));
+      emitTo(p, 'notice', '🔍 히든 퀴즈를 찾았어요!');
+    }
+  }
+}
+
 let last = Date.now();
 setInterval(() => {
   const now = Date.now();
@@ -902,6 +931,7 @@ setInterval(() => {
   for (const room of rooms.values()) {
     if (!(room.state === 'playing' || room.state === 'finished')) continue;
     updateBots(room, dt);
+    findHidden(room);
     if (room.state === 'playing' && mafia(room)) {
       updateSecrets(room, dt);
       if (room.sabotage && now > room.sabotage.endsAt) endSabotage(room, null);

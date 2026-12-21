@@ -6,6 +6,9 @@
  *   주관식 : 내용 뒤에 정답을 적어요. 정답이 여러 개면 | 로 더 적어요.
  *   활동   : 내용만 적어요. 하고 나서 '다 했어요'를 누르면 완료돼요.
  *   맨 끝에 > 로 시작하는 칸을 넣으면 맞힌 뒤에 그 말을 보여줘요.
+ *   주관식 정답 앞에 = 를 붙이면 띄어쓰기까지 똑같아야 정답이에요. (예: =빨간 맛)
+ *   장소를 '숨김'으로 적으면 히든 미션: 맵에 안 보이고, 누구에게도 주지 않아요.
+ *     맵 구석 어딘가에 숨겨지고, 그 자리를 밟은 사람에게만 나타나요. 진행률에는 안 들어가요.
  *   # 으로 시작하는 줄은 설명(무시)이에요.
  */
 (function (root) {
@@ -17,14 +20,16 @@
     action: ['활동', '미션', '행동'],
   };
   const ANY_WORDS = ['아무데나', '아무곳', '아무 곳', '랜덤', '자동', '아무데'];
+  const HIDDEN_WORDS = ['숨김', '히든', '비밀'];
 
   const LIMITS = { missions: 120, question: 200, choice: 60, choices: 6, answers: 10, after: 200 };
 
   const EXAMPLE = [
     '# 한 줄에 미션 하나씩 적어요.   장소 | 종류 | 내용 | ...',
     '# 종류: 퀴즈(정답 보기 앞에 *), 주관식(내용 뒤에 정답), 활동(하고 나서 완료)',
-    '# 장소: 급식실, 과학실, 도서관, 교무실, 보건실, 전기실, 아무데나',
+    '# 장소: 급식실, 과학실, 도서관, 교무실, 보건실, 전기실, 아무데나, 숨김(맵 구석에 숨긴 히든 미션)',
     '# 맨 끝 칸을 > 로 시작하면 맞힌 뒤에 그 말을 보여줘요.',
+    '# 주관식 정답 앞에 = 를 붙이면 띄어쓰기까지 맞아야 정답이에요. (예: =빨간 맛)',
     '# 아래는 우리 반 친구들이 낸 퀴즈예요.',
     '',
     '교무실 | 퀴즈 | 강우혁 선생님, 강다은, 강연우 중 본관이 다른 한 사람은? | *강우혁 선생님 | 강다은 | 강연우 | > 강우혁쌤💕💕 (강다은 출제)',
@@ -37,12 +42,18 @@
     '전기실 | 주관식 | 이강은의 1학기 기숙사 번호는? (숫자만) | 518 | 518호 | > (이강은 출제)',
     '교무실 | 주관식 | 우혁쌤 베이비의 이름은? | 강시현 | 시현 | 시현이 | > (김하윤 출제)',
     '전기실 | 퀴즈 | 서정이는 학탈을 몇 번 해 보았을까요?😍🥰🫰 | 1번 | 3번 | 10번 | *셀 수 없음 | > (김정원 출제)',
+    '도서관 | 퀴즈 | 강우혁 선생님 휴대폰에 저장된 21기 사진 및 영상은 400개 이상이다. | *Y | N | > (강우혁 선생님 출제)',
+    '보건실 | 주관식 | 강우혁 선생님 휴대폰에 저장된 21기 첫 사진의 장소는? | 국기게양대 | 중앙계단 | > (강우혁 선생님 출제)',
+    '급식실 | 주관식 | 체육대회 입장곡 중 마지막 곡은? [띄어쓰기 주의] | =빨간 맛 | > (강우혁 선생님 출제)',
+    '전기실 | 주관식 | 체육대회에서 2등의 점수는 1100점이었습니다. 그렇다면 우리 반은 몇 점이었을까요? [숫자만 입력하세요] | 1400 | > (강우혁 선생님 출제)',
+    '숨김 | 주관식 | 🔍 히든 퀴즈! 강우혁 선생님이 생각하는 1-7반의 빛나는 순간은 언제일까요? [두 글자] | 전부 | > 1-7반의 모든 순간이 빛났어요 ✨ (강우혁 선생님 출제)',
     '과학실 | 퀴즈 | 조수아가 가장 좋아하는 정원이의 사진은? | *정원이가 치킨을 뜯으며 엄지척을 하는 사진 | 정원이가 짜장면을 먹으며 입을 거대하게 벌리는 사진 | 정원이가 진지한 표정으로 잠을 참는 사진 | 정원이가 해솔이의 웃음에 놀라 당황하는 사진',
   ].join('\n');
 
   function roomIdFromWord(word) {
     const w = word.replace(/\s/g, '');
     if (ANY_WORDS.some((a) => a.replace(/\s/g, '') === w)) return 'any';
+    if (HIDDEN_WORDS.includes(w)) return 'hidden';
     const r = GameMap.rooms.find((room) => room.name === w || room.id === w);
     return r ? r.id : null;
   }
@@ -53,11 +64,11 @@
     return null;
   }
 
-  function normalizeAnswer(s) {
-    return String(s || '')
-      .normalize('NFC')
-      .toLowerCase()
-      .replace(/[\s.,!?~'"`·:;()\[\]{}\-_/\\]/g, '');
+  // keepSpace: 띄어쓰기는 남기고 (여러 칸은 한 칸으로) 비교
+  function normalizeAnswer(s, keepSpace) {
+    let t = String(s || '').normalize('NFC').toLowerCase();
+    if (keepSpace) t = t.replace(/\s+/g, ' ').trim();
+    return t.replace(keepSpace ? /[.,!?~'"`·:;()\[\]{}\-_/\\]/g : /[\s.,!?~'"`·:;()\[\]{}\-_/\\]/g, '');
   }
 
   function clip(s, n) { return String(s).trim().slice(0, n); }
@@ -98,7 +109,7 @@
       } else if (type === 'text') {
         if (!fields.length) { errors.push({ line: ln, message: '주관식은 내용 뒤에 정답을 적어 주세요.' }); return; }
         m.answers = fields.slice(0, LIMITS.answers).map((f) => clip(f, LIMITS.choice));
-        if (!m.answers.some((a) => normalizeAnswer(a))) { errors.push({ line: ln, message: '정답이 비어 있어요.' }); return; }
+        if (!m.answers.some((a) => normalizeAnswer(a.replace(/^=/, '')))) { errors.push({ line: ln, message: '정답이 비어 있어요.' }); return; }
       }
       if (missions.length >= LIMITS.missions) { errors.push({ line: ln, message: `미션은 ${LIMITS.missions}개까지 만들 수 있어요.` }); return; }
       missions.push(m);
@@ -109,8 +120,10 @@
   function checkAnswer(mission, answer) {
     if (mission.type === 'action') return true;
     if (mission.type === 'choice') return mission.answers.includes(Number(answer));
-    const a = normalizeAnswer(answer);
-    return !!a && mission.answers.some((x) => normalizeAnswer(x) === a);
+    if (!normalizeAnswer(answer)) return false;
+    return mission.answers.some((x) => (x.startsWith('=')
+      ? normalizeAnswer(x.slice(1), true) === normalizeAnswer(answer, true)
+      : normalizeAnswer(x) === normalizeAnswer(answer)));
   }
 
   const TYPE_LABEL = { choice: '퀴즈', text: '주관식', action: '활동' };

@@ -297,6 +297,7 @@
 
   const ROOM_NAME = Object.fromEntries(GameMap.rooms.map((r) => [r.id, r.name]));
   ROOM_NAME.any = '아무데나';
+  ROOM_NAME.hidden = '🔍 숨김';
 
   function renderEditorPreview() {
     const { missions, errors } = Missions.parseMissions($('edText').value);
