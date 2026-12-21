@@ -10,28 +10,29 @@
  */
 (function (root) {
   const TILE = 48;
-  const COLS = 40;
-  const ROWS = 28;
+  // 25명 안팎이 놀기 좋게 처음 맵(40×28)을 1.3배로 넓힌 크기
+  const COLS = 52;
+  const ROWS = 37;
 
   const rooms = [
-    { id: 'cafe',   name: '급식실', x: 14, y: 2,  w: 12, h: 8, color: '#e9dcc3', spawn: true },
-    { id: 'sci',    name: '과학실', x: 2,  y: 2,  w: 9,  h: 7, color: '#cfe3e8' },
-    { id: 'lib',    name: '도서관', x: 29, y: 2,  w: 9,  h: 7, color: '#e6d3e8' },
-    { id: 'office', name: '교무실', x: 2,  y: 18, w: 9,  h: 8, color: '#d9e6cf' },
-    { id: 'nurse',  name: '보건실', x: 15, y: 19, w: 8,  h: 7, color: '#f1d6d6' },
-    { id: 'elec',   name: '전기실', x: 29, y: 18, w: 9,  h: 8, color: '#e8e2c8' },
+    { id: 'cafe',   name: '급식실', x: 18, y: 3,  w: 16, h: 10, color: '#e9dcc3', spawn: true },
+    { id: 'sci',    name: '과학실', x: 3,  y: 3,  w: 11, h: 9,  color: '#cfe3e8' },
+    { id: 'lib',    name: '도서관', x: 38, y: 3,  w: 11, h: 9,  color: '#e6d3e8' },
+    { id: 'office', name: '교무실', x: 3,  y: 23, w: 11, h: 11, color: '#d9e6cf' },
+    { id: 'nurse',  name: '보건실', x: 20, y: 25, w: 10, h: 9,  color: '#f1d6d6' },
+    { id: 'elec',   name: '전기실', x: 38, y: 23, w: 11, h: 11, color: '#e8e2c8' },
   ];
 
   const HALL_COLOR = '#c9c6bf';
   const halls = [
-    { x: 11, y: 4,  w: 3,  h: 3 },  // 과학실 ↔ 급식실
-    { x: 26, y: 4,  w: 3,  h: 3 },  // 급식실 ↔ 도서관
-    { x: 18, y: 10, w: 4,  h: 9 },  // 급식실 ↔ 보건실 (세로 복도)
-    { x: 4,  y: 12, w: 34, h: 3 },  // 가운데 긴 복도
-    { x: 5,  y: 9,  w: 3,  h: 3 },  // 과학실 ↔ 복도
-    { x: 5,  y: 15, w: 3,  h: 3 },  // 복도 ↔ 교무실
-    { x: 32, y: 9,  w: 3,  h: 3 },  // 도서관 ↔ 복도
-    { x: 32, y: 15, w: 3,  h: 3 },  // 복도 ↔ 전기실
+    { x: 14, y: 5,  w: 4,  h: 4 },  // 과학실 ↔ 급식실
+    { x: 34, y: 5,  w: 4,  h: 4 },  // 급식실 ↔ 도서관
+    { x: 23, y: 13, w: 6,  h: 12 }, // 급식실 ↔ 보건실 (세로 복도)
+    { x: 5,  y: 16, w: 44, h: 4 },  // 가운데 긴 복도
+    { x: 6,  y: 12, w: 4,  h: 4 },  // 과학실 ↔ 복도
+    { x: 6,  y: 20, w: 4,  h: 3 },  // 복도 ↔ 교무실
+    { x: 42, y: 12, w: 4,  h: 4 },  // 도서관 ↔ 복도
+    { x: 42, y: 20, w: 4,  h: 3 },  // 복도 ↔ 전기실
   ];
 
   // grid[y][x]: 0 = 빈 공간(밖), 1 = 바닥, 2 = 벽
@@ -161,9 +162,9 @@
   // 임포스터 모드에서 쓰는 장소 (칸 가운데)
   const at = (tx, ty) => ({ x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 });
   const POINTS = {
-    emergency: { ...at(19.5, 5.5), room: 'cafe' },                 // 급식실 가운데 비상 버튼
-    lights: { ...at(33, 19), room: 'elec', name: '전기실' },        // 정전 고치는 곳
-    comms: { ...at(6, 21), room: 'office', name: '교무실' },        // 통신 방해 고치는 곳
+    emergency: { ...at(25.5, 7.5), room: 'cafe' },                 // 급식실 가운데 비상 버튼
+    lights: { ...at(43, 25), room: 'elec', name: '전기실' },        // 정전 고치는 곳
+    comms: { ...at(8, 27), room: 'office', name: '교무실' },        // 통신 방해 고치는 곳
   };
 
   const GameMap = {

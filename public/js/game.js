@@ -478,7 +478,10 @@
           if ((x + y) % 2 === 0) { ctx.fillStyle = 'rgba(0,0,0,0.035)'; ctx.fillRect(x * T, y * T, T, T); }
         }
       }
+      // 장식 좌표는 처음 맵(40×28) 기준이라 넓힌 비율만큼 키워서 그림
+      ctx.save(); ctx.scale(1.3, 1.3);
       M.rooms.forEach((r) => { if (DECOR[r.id]) DECOR[r.id](ctx, t); });
+      ctx.restore();
       this.stations.forEach((st) => this._drawStation(ctx, st, t));
       this._drawPoints(ctx, t);
       // 방 이름
