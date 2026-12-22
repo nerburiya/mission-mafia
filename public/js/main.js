@@ -344,6 +344,7 @@
         const ans = document.createElement('div'); ans.className = 'ans';
         if (m.type === 'choice') ans.textContent = '보기: ' + m.choices.map((c, i) => (m.answers.includes(i) ? `✔${c}` : c)).join(' / ');
         else if (m.type === 'text') ans.textContent = '정답: ' + m.answers.join(' / ');
+        else if (m.type === 'photo') ans.textContent = '사진을 찍어 보내면 선생님이 확인 버튼을 눌러 완료';
         else ans.textContent = '하고 나서 "다 했어요"를 누르면 완료';
         if (m.after) ans.textContent += `   💬 ${m.after}`;
         d.appendChild(ans);
@@ -399,7 +400,7 @@
     state.tasks.forEach((t) => {
       const row = document.createElement('div');
       row.className = 'task-item' + (t.done ? ' done' : '');
-      const st = document.createElement('span'); st.className = 'st'; st.textContent = t.done ? '✅' : '⬜';
+      const st = document.createElement('span'); st.className = 'st'; st.textContent = t.done ? '✅' : t.pending ? '⏳' : '⬜';
       const tx = document.createElement('span'); tx.textContent = t.roomName + ' ';
       const sm = document.createElement('small'); sm.textContent = TYPE_LABEL[t.type] + (t.fake ? ' · 가짜' : '');
       tx.appendChild(sm);
@@ -450,6 +451,29 @@
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
       body.appendChild(inp); body.appendChild(b);
       setTimeout(() => inp.focus(), 250);
+    } else if (task.type === 'photo') {
+      if (task.pending) {
+        const w = document.createElement('div'); w.className = 'mm-wait';
+        w.textContent = '📨 사진을 보냈어요. 선생님이 확인하면 완료돼요!';
+        body.appendChild(w);
+      } else {
+        const file = document.createElement('input');
+        file.type = 'file'; file.accept = 'image/*'; file.capture = 'environment'; file.hidden = true;
+        const b = document.createElement('button');
+        b.className = 'btn btn-primary wide'; b.textContent = '📷 사진 찍어서 선생님께 보내기';
+        b.addEventListener('click', () => file.click());
+        file.addEventListener('change', async () => {
+          if (!file.files[0]) return;
+          b.disabled = true; b.textContent = '보내는 중…';
+          try {
+            sendPhoto(task, await shrinkPhoto(file.files[0]));
+          } catch (e) {
+            b.disabled = false; b.textContent = '📷 다시 찍기';
+            $('mmResult').className = 'mm-result no'; $('mmResult').textContent = '사진을 열 수 없어요. 다시 찍어 주세요.';
+          }
+        });
+        body.appendChild(file); body.appendChild(b);
+      }
     } else {
       const b = document.createElement('button');
       b.className = 'btn btn-primary wide';
@@ -514,6 +538,57 @@
       }
     });
   }
+
+  // 폰 사진은 몇 MB라서 긴 쪽 800px JPEG로 줄여서 보냄
+  async function shrinkPhoto(blob) {
+    const bmp = await createImageBitmap(blob);
+    const k = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.7);
+  }
+
+  function sendPhoto(task, img) {
+    socket.emit('photo', { mid: task.mid, img }, (res) => {
+      const result = $('mmResult');
+      if (!res || !res.ok) {
+        result.className = 'mm-result no';
+        result.textContent = (res && res.error) || '다시 해 보세요.';
+        $('mmBody').querySelectorAll('button').forEach((el) => { el.disabled = false; el.textContent = '📷 다시 찍기'; });
+        return;
+      }
+      $('mmBody').innerHTML = '';
+      const pic = document.createElement('img'); pic.className = 'mm-photo'; pic.src = img;
+      $('mmBody').appendChild(pic);
+      result.className = 'mm-result ok';
+      result.textContent = '📨 보냈어요! 선생님이 확인하면 완료돼요.';
+      const ok = document.createElement('button');
+      ok.className = 'btn btn-primary wide'; ok.textContent = '확인';
+      ok.addEventListener('click', closeMission);
+      result.appendChild(ok);
+      state.near = null;
+    });
+  }
+
+  // ───────── 선생님: 인증 사진 확인 ─────────
+  let reviews = [];
+  function renderReview() {
+    const r = reviews[0];
+    $('reviewPanel').hidden = !r;
+    if (!r) return;
+    $('rvTitle').textContent = `📷 ${r.name}의 인증 사진` + (reviews.length > 1 ? `  (대기 ${reviews.length}개)` : '');
+    $('rvImg').src = r.img;
+    $('rvQ').textContent = r.question;
+  }
+  socket.on('reviews', (list) => { reviews = list; renderReview(); });
+  const review = (ok) => {
+    if (!reviews[0]) return;
+    socket.emit('review', { id: reviews[0].id, ok });
+    reviews.shift(); renderReview(); // 서버 목록이 오기 전에 바로 다음 사진
+  };
+  $('rvOk').addEventListener('click', () => review(true));
+  $('rvNo').addEventListener('click', () => review(false));
 
   function confetti() {
     const box = $('confetti');

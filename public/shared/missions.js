@@ -5,6 +5,7 @@
  *   퀴즈   : 보기를 적고, 정답 보기 앞에 * 를 붙여요.
  *   주관식 : 내용 뒤에 정답을 적어요. 정답이 여러 개면 | 로 더 적어요.
  *   활동   : 내용만 적어요. 하고 나서 '다 했어요'를 누르면 완료돼요.
+ *   인증   : 내용만 적어요. 사진을 찍어 선생님께 보내고, 선생님이 확인 버튼을 눌러야 완료돼요.
  *   맨 끝에 > 로 시작하는 칸을 넣으면 맞힌 뒤에 그 말을 보여줘요.
  *   주관식 정답 앞에 = 를 붙이면 띄어쓰기까지 똑같아야 정답이에요. (예: =빨간 맛)
  *   장소를 '숨김'으로 적으면 히든 미션: 맵에 안 보이고, 누구에게도 주지 않아요.
@@ -18,6 +19,7 @@
     choice: ['퀴즈', '객관식', '선택'],
     text: ['주관식', '정답', '쓰기', '단답'],
     action: ['활동', '미션', '행동'],
+    photo: ['인증', '사진', '인증샷'],
   };
   const ANY_WORDS = ['아무데나', '아무곳', '아무 곳', '랜덤', '자동', '아무데'];
   const HIDDEN_WORDS = ['숨김', '히든', '비밀'];
@@ -26,7 +28,7 @@
 
   const EXAMPLE = [
     '# 한 줄에 미션 하나씩 적어요.   장소 | 종류 | 내용 | ...',
-    '# 종류: 퀴즈(정답 보기 앞에 *), 주관식(내용 뒤에 정답), 활동(하고 나서 완료)',
+    '# 종류: 퀴즈(정답 보기 앞에 *), 주관식(내용 뒤에 정답), 활동(하고 나서 완료), 인증(사진을 보내면 선생님이 확인)',
     '# 장소: 급식실, 과학실, 도서관, 교무실, 보건실, 전기실, 아무데나, 숨김(맵 구석에 숨긴 히든 미션)',
     '# 맨 끝 칸을 > 로 시작하면 맞힌 뒤에 그 말을 보여줘요.',
     '# 주관식 정답 앞에 = 를 붙이면 띄어쓰기까지 맞아야 정답이에요. (예: =빨간 맛)',
@@ -37,7 +39,7 @@
     '도서관 | 주관식 | 우리 반 급훈을 적어 보세요 | 함께 웃는 우리',
     '교무실 | 주관식 | 선생님이 가장 자주 하신 말은? (두 글자) | 집중 | > 집중! 하면 다 같이 "짝짝" 했었죠',
     '보건실 | 활동 | 올해 나를 도와준 친구를 떠올리고, 그 친구에게 고맙다고 말하고 오세요 | > 따뜻한 마음 고마워요!',
-    '전기실 | 활동 | 근처 친구와 우리 반 단체 사진 포즈를 함께 해 보세요',
+    '전기실 | 인증 | 근처 친구와 우리 반 단체 사진 포즈를 하고 사진을 찍어 보내요',
     '아무데나 | 퀴즈 | 체육대회에서 우리 반이 가장 잘한 종목은? | *줄다리기 | 이어달리기 | 피구 | 단체 줄넘기',
     '아무데나 | 주관식 | 우리 반 학생은 모두 몇 명일까요? (숫자만) | 20 | 20명',
   ].join('\n');
@@ -83,7 +85,7 @@
       const room = roomIdFromWord(roomWord);
       if (!room) { errors.push({ line: ln, message: `'${roomWord}'은(는) 없는 장소예요. (${roomNames}, 아무데나)` }); return; }
       const type = typeFromWord(typeWord);
-      if (!type) { errors.push({ line: ln, message: `'${typeWord}'은(는) 없는 종류예요. (퀴즈, 주관식, 활동)` }); return; }
+      if (!type) { errors.push({ line: ln, message: `'${typeWord}'은(는) 없는 종류예요. (퀴즈, 주관식, 활동, 인증)` }); return; }
       if (!question) { errors.push({ line: ln, message: '미션 내용을 적어 주세요.' }); return; }
 
       const afterParts = rest.filter((p) => p.startsWith('>'));
@@ -111,6 +113,7 @@
 
   function checkAnswer(mission, answer) {
     if (mission.type === 'action') return true;
+    if (mission.type === 'photo') return false; // 선생님이 사진을 보고 확인
     if (mission.type === 'choice') return mission.answers.includes(Number(answer));
     if (!normalizeAnswer(answer)) return false;
     return mission.answers.some((x) => (x.startsWith('=')
@@ -118,7 +121,7 @@
       : normalizeAnswer(x) === normalizeAnswer(answer)));
   }
 
-  const TYPE_LABEL = { choice: '퀴즈', text: '주관식', action: '활동' };
+  const TYPE_LABEL = { choice: '퀴즈', text: '주관식', action: '활동', photo: '인증' };
 
   const Missions = { parseMissions, checkAnswer, normalizeAnswer, EXAMPLE, TYPE_LABEL, LIMITS };
   if (typeof module !== 'undefined' && module.exports) module.exports = Missions;

@@ -28,6 +28,7 @@ const CLASS_MISSIONS = (() => {
 })();
 const MAX_PLAYERS = 30;          // 한 방 최대 인원
 const MAX_IMAGE_CHARS = 200000;  // 캐릭터 이미지 최대 크기 (약 150KB)
+const MAX_PHOTO_CHARS = 400000;  // 인증 사진 최대 크기 (약 300KB). 폰에서 줄여서 보냄
 const TICK_MS = 1000 / 15;       // 위치를 보내는 간격
 const REJOIN_GRACE_MS = 90000;   // 폰 화면이 꺼져도 90초 안에 돌아오면 자리 유지
 const MISSION_RANGE = T * 2.6;   // 미션 장소에서 이 거리 안에서만 답을 받음
@@ -305,9 +306,25 @@ function publicTasks(room, p) {
     return {
       mid: m.id, room: m.room, roomName: r ? r.name : '🔍 히든', type: m.type, question: m.question,
       choices: t.order ? t.order.map((i) => ({ i, text: m.choices[i] })) : null,
-      x: m.x, y: m.y, done: t.done, fake: p.role === 'impostor',
+      x: m.x, y: m.y, done: t.done, pending: !!t.pending, fake: p.role === 'impostor',
     };
   });
+}
+
+// 미션 완료 처리 (정답 맞힘, 또는 선생님이 인증 사진 확인)
+function completeTask(room, p, task) {
+  task.done = true;
+  task.pending = false;
+  emitTo(p, 'tasks', publicTasks(room, p));
+  if (task.hidden) return io.to(room.code).emit('notice', `🔍 ${p.name}이(가) 히든 퀴즈를 풀었어요!`);
+  if (p.role === 'impostor') secretEvent(room, p, 'fake', 1);
+  else broadcastProgress(room);
+}
+
+// 선생님(방장)에게 확인 기다리는 인증 사진 목록 보내기
+function sendReviews(room) {
+  const list = [...(room.reviews || new Map()).values()].map(({ id, name, question, img }) => ({ id, name, question, img }));
+  emitTo(room.players.get(room.hostId), 'reviews', list);
 }
 
 function publicStations(room) {
@@ -617,6 +634,7 @@ function attach(socket, room, player) {
   if (room.state === 'meeting') { socket.emit('meeting', publicMeeting(room)); sendChatHistory(room, player); }
   if (room.state === 'result' && room.meeting) socket.emit('meetingResult', room.meeting.result);
   if (room.state === 'finished' && mafia(room) && room.over) socket.emit('gameOver', room.over);
+  if (player.id === room.hostId) sendReviews(room);
   broadcastProgress(room);
 }
 
@@ -688,6 +706,7 @@ io.on('connection', (socket) => {
     room.sabotage = null;
     room.meeting = null;
     room.over = null;
+    room.reviews = new Map();
     room.sabReadyAt = now + FIRST_SABOTAGE_MS;
     room.meetingReadyAt = now + EMERGENCY_WAIT_MS;
     for (const p of room.players.values()) if (p.role === 'impostor') p.freezeReadyAt = now + FIRST_FREEZE_MS;
@@ -714,13 +733,57 @@ io.on('connection', (socket) => {
     if (now - (p.lastSubmit || 0) < SUBMIT_COOLDOWN_MS) return ack({ ok: false, error: '잠깐만 기다렸다가 다시 해 보세요.' });
     p.lastSubmit = now;
     if (!Missions.checkAnswer(m, data.answer)) return ack({ ok: true, correct: false });
-    task.done = true;
-    const fake = p.role === 'impostor';
-    ack({ ok: true, correct: true, after: m.after, fake });
-    socket.emit('tasks', publicTasks(room, p));
-    if (task.hidden) return io.to(room.code).emit('notice', `🔍 ${p.name}이(가) 히든 퀴즈를 풀었어요!`);
-    if (fake) secretEvent(room, p, 'fake', 1);
-    else broadcastProgress(room);
+    ack({ ok: true, correct: true, after: m.after, fake: p.role === 'impostor' });
+    completeTask(room, p, task);
+  });
+
+  // ── 인증 미션: 사진을 선생님에게 보내고, 선생님이 교실에서 보고 확인
+  socket.on('photo', (data, ack) => {
+    if (typeof ack !== 'function') return;
+    const { room, p } = ctx();
+    if (!room || !p || !room.missions || !room.reviews || !(room.state === 'playing' || room.state === 'finished')) {
+      return ack({ ok: false, error: '지금은 미션을 할 수 없어요.' });
+    }
+    const task = p.tasks.find((t) => t.mid === String(data && data.mid));
+    if (!task) return ack({ ok: false, error: '내 미션이 아니에요.' });
+    const m = room.missions.get(task.mid);
+    if (m.type !== 'photo') return ack({ ok: false, error: '인증 미션이 아니에요.' });
+    if (task.done) return ack({ ok: false, error: '이미 끝난 미션이에요.' });
+    if (task.pending) return ack({ ok: false, error: '선생님이 확인하는 중이에요.' });
+    if (dist(p, m) > MISSION_RANGE) return ack({ ok: false, error: '미션 장소에 가까이 가서 보내 주세요.' });
+    const img = data && data.img;
+    if (typeof img !== 'string' || img.length > MAX_PHOTO_CHARS || !/^data:image\/(jpeg|png|webp);base64,/.test(img)) {
+      return ack({ ok: false, error: '사진을 보낼 수 없어요. 다시 찍어 주세요.' });
+    }
+    const host = room.players.get(room.hostId);
+    if (!host || !host.online) return ack({ ok: false, error: '선생님이 접속해 있지 않아요.' });
+    task.pending = true;
+    const id = String((room.reviewSeq = (room.reviewSeq || 0) + 1));
+    room.reviews.set(id, { id, pid: p.id, mid: task.mid, name: p.name, question: m.question, img });
+    ack({ ok: true });
+    emitTo(p, 'tasks', publicTasks(room, p));
+    sendReviews(room);
+  });
+
+  socket.on('review', (data) => {
+    const { room } = ctx();
+    if (!room || room.hostId !== socket.data.playerId || !room.reviews || !room.missions) return;
+    const r = room.reviews.get(String(data && data.id));
+    if (!r) return;
+    room.reviews.delete(r.id);
+    const p = room.players.get(r.pid);
+    const task = p && p.tasks.find((t) => t.mid === r.mid);
+    if (task && !task.done) {
+      if (data.ok) {
+        completeTask(room, p, task);
+        emitTo(p, 'notice', '✅ 선생님이 인증 미션을 확인했어요!');
+      } else {
+        task.pending = false;
+        emitTo(p, 'tasks', publicTasks(room, p));
+        emitTo(p, 'notice', '🔁 선생님이 다시 해 보래요. 미션 장소에서 다시 찍어 보내요.');
+      }
+    }
+    sendReviews(room);
   });
 
   // ── 임포스터: 얼리기
@@ -826,6 +889,8 @@ io.on('connection', (socket) => {
     if (room.meeting && room.meeting.timer) clearTimeout(room.meeting.timer);
     room.state = 'lobby';
     room.missions = null;
+    room.reviews = new Map();
+    sendReviews(room);
     room.meeting = null;
     room.sabotage = null;
     room.bodies = new Map();

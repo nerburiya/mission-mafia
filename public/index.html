@@ -263,6 +263,16 @@
       <button id="doneLobby" class="btn btn-ghost wide" hidden>대기실로 (다시 하기)</button>
     </div>
   </div>
+  <!-- 선생님: 인증 사진 확인 -->
+  <div id="reviewPanel" class="review-panel" hidden>
+    <h3 id="rvTitle"></h3>
+    <img id="rvImg" alt="학생이 보낸 인증 사진">
+    <div id="rvQ" class="rv-q"></div>
+    <div class="rv-btns">
+      <button id="rvNo" class="btn btn-ghost">🔁 다시 해 와요</button>
+      <button id="rvOk" class="btn btn-primary">✅ 확인</button>
+    </div>
+  </div>
   <div id="toast" class="toast"></div>
 
   <script src="/socket.io/socket.io.js"></script>
