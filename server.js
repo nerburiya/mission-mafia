@@ -120,6 +120,7 @@ function lobbyInfo(room) {
   return {
     code: room.code,
     hostId: room.hostId,
+    ownerId: room.ownerId,
     state: room.state,
     players: [...room.players.values()].map(publicPlayer),
   };
@@ -652,7 +653,7 @@ io.on('connection', (socket) => {
     const clientId = String((data && data.clientId) || socket.id).slice(0, 40);
     const code = makeCode();
     const room = {
-      code, hostId: clientId, state: 'lobby', players: new Map(), botCount: 0,
+      code, hostId: clientId, ownerId: clientId, state: 'lobby', players: new Map(), botCount: 0,
       mode: 'coop', settings: cleanSettings(), bodies: new Map(), sabotage: null, meeting: null,
     };
     rooms.set(code, room);
@@ -677,7 +678,8 @@ io.on('connection', (socket) => {
       if (data.name) existing.name = cleanName(data.name);
       const img = cleanImage(data.img);
       if (img) { existing.img = img; existing.look = cleanLook(data.look); }
-      if (!room.hostId) room.hostId = existing.id;
+      // 방을 만든 선생님이 돌아오면 방장 자리를 되찾음 (그동안 학생이 사진을 확인하지 않게)
+      if (!room.hostId || existing.id === room.ownerId) room.hostId = existing.id;
       ack({ ok: true, rejoined: true });
       return attach(socket, room, existing);
     }
@@ -881,6 +883,17 @@ io.on('connection', (socket) => {
     room.meeting.votes.set(p.id, t);
     io.to(room.code).emit('voted', { id: p.id });
     maybeEndVoting(room);
+  });
+
+  // 방을 만든 선생님만: 방 닫기 (모두 처음 화면으로)
+  socket.on('closeRoom', () => {
+    const { room } = ctx();
+    if (!room || room.ownerId !== socket.data.playerId) return;
+    if (room.meeting && room.meeting.timer) clearTimeout(room.meeting.timer);
+    for (const p of room.players.values()) if (p.leaveTimer) clearTimeout(p.leaveTimer);
+    rooms.delete(room.code);
+    io.to(room.code).emit('closed');
+    io.in(room.code).socketsLeave(room.code);
   });
 
   socket.on('backToLobby', () => {

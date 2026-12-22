@@ -174,6 +174,12 @@
     if (state.screen === 'lobby') renderLobby(room);
     $('hudRoom').textContent = `${room.code} · ${room.players.filter((p) => p.online).length}명`;
     $('toLobbyBtn').hidden = room.hostId !== state.you;
+    $('closeRoomBtn').hidden = room.ownerId !== state.you;
+  });
+  socket.on('closed', () => {
+    store.del('mm_code', true);
+    toast('선생님이 방을 닫았어요');
+    setTimeout(() => { location.href = location.pathname; }, 1500);
   });
 
   socket.on('started', (full) => {
@@ -284,6 +290,9 @@
   $('addBotBtn').addEventListener('click', () => socket.emit('addBot'));
   $('removeBotsBtn').addEventListener('click', () => socket.emit('removeBots'));
   $('toLobbyBtn').addEventListener('click', () => socket.emit('backToLobby'));
+  $('closeRoomBtn').addEventListener('click', () => {
+    if (confirm('방을 닫을까요? 모든 학생이 처음 화면으로 나가요.')) socket.emit('closeRoom');
+  });
   $('leaveBtn').addEventListener('click', () => {
     store.del('mm_code', true);
     location.href = location.pathname;
@@ -583,8 +592,15 @@
   }
   socket.on('reviews', (list) => { reviews = list; renderReview(); });
   const review = (ok) => {
-    if (!reviews[0]) return;
-    socket.emit('review', { id: reviews[0].id, ok });
+    const r = reviews[0];
+    if (!r) return;
+    socket.emit('review', { id: r.id, ok });
+    if (ok) { // 확인한 사진은 노트북 '다운로드' 폴더에 저장
+      const a = document.createElement('a');
+      a.href = r.img;
+      a.download = `${r.name}_${r.question.slice(0, 20)}_${new Date().toTimeString().slice(0, 8)}.jpg`.replace(/[\\/:*?"<>|]/g, '');
+      a.click();
+    }
     reviews.shift(); renderReview(); // 서버 목록이 오기 전에 바로 다음 사진
   };
   $('rvOk').addEventListener('click', () => review(true));
