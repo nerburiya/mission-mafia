@@ -130,7 +130,11 @@
     if (password === null) return;
     socket.emit('createRoom', { ...profile(), password }, (res) => {
       if (!res.ok) { $('homeError').textContent = res.error; return; }
-      if (res.missions) store.set('mm_class', res.missions); // 선생님 기기에만 저장됨
+      // 선생님 기기에만 저장됨. 서버 퀴즈가 바뀌면 예전에 저장한 미션 대신 새 퀴즈를 씀
+      if (res.missions && res.missions !== store.get('mm_class')) {
+        store.set('mm_class', res.missions);
+        store.del('mm_missions');
+      }
     });
   });
 

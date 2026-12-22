@@ -102,6 +102,10 @@
    - Start Command: `npm start`
    - Instance Type: **Free**
    - 만들기를 누르면 몇 분 뒤에 `https://원하는이름.onrender.com` 주소가 생깁니다.
+   - **우리 반 퀴즈와 방 비밀번호는 GitHub에 올라가지 않으니 Render에 직접 넣습니다.** 서비스 → Environment에서:
+     - Environment Variables: `ROOM_PASSWORD` = 방 만들기 비밀번호
+     - Secret Files: 파일 이름 `class-missions.txt`, 내용은 컴퓨터의 `class-missions.txt`를 그대로 붙여넣기
+     - 저장한 뒤 서버가 다시 켜져야 적용됩니다(Save, rebuild, and deploy).
 3. **수업 전에 꼭 할 일**
    - 무료 서버는 15분 동안 아무도 안 쓰면 잠듭니다. 깨어나는 데 1분쯤 걸리니 **수업 5분 전에 주소를 한 번 열어 두세요.**
    - 서버가 잠들거나 다시 켜지면 만들어 둔 방은 사라집니다. 방은 수업 시작할 때 새로 만드세요.
