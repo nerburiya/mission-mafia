@@ -126,8 +126,11 @@ function lobbyInfo(room) {
   };
 }
 
+// 그림은 용량이 커서 뺌: 들어올 때 'joined'로 모두의 그림을 한 번 받고, 그 뒤 새 그림은 'img'로 하나씩 받음
 function broadcastLobby(room) {
-  io.to(room.code).emit('room', lobbyInfo(room));
+  const info = lobbyInfo(room);
+  info.players.forEach((p) => { delete p.img; });
+  io.to(room.code).emit('room', info);
 }
 
 function emitTo(p, ev, data) {
@@ -623,11 +626,12 @@ function endSabotage(room, byName) {
 }
 
 // ───────── 입장 ─────────
-function attach(socket, room, player) {
+function attach(socket, room, player, sameImg) {
   socket.data.code = room.code;
   socket.data.playerId = player.id;
   socket.join(room.code);
   socket.emit('joined', { you: player.id, room: lobbyInfo(room), map: 'school' });
+  if (player.img && !sameImg) socket.to(room.code).emit('img', { id: player.id, img: player.img });
   broadcastLobby(room);
   if (!inGame(room)) return;
   socket.emit('started', startPayload(room));
@@ -677,11 +681,12 @@ io.on('connection', (socket) => {
       if (existing.leaveTimer) { clearTimeout(existing.leaveTimer); existing.leaveTimer = null; }
       if (data.name) existing.name = cleanName(data.name);
       const img = cleanImage(data.img);
+      const sameImg = !img || img === existing.img;
       if (img) { existing.img = img; existing.look = cleanLook(data.look); }
       // 방을 만든 선생님이 돌아오면 방장 자리를 되찾음 (그동안 학생이 사진을 확인하지 않게)
       if (!room.hostId || existing.id === room.ownerId) room.hostId = existing.id;
       ack({ ok: true, rejoined: true });
-      return attach(socket, room, existing);
+      return attach(socket, room, existing, sameImg);
     }
 
     if (room.players.size >= MAX_PLAYERS) return ack({ ok: false, error: `방이 꽉 찼어요 (최대 ${MAX_PLAYERS}명).` });

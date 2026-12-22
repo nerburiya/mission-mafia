@@ -160,7 +160,12 @@
   });
   socket.on('disconnect', () => { if (state.code) $('connOverlay').hidden = false; });
 
+  // 그림은 처음 한 번만 받아 두고, 그 뒤 방 소식에는 여기서 채워 넣음
+  const imgs = new Map();
+  socket.on('img', ({ id, img }) => imgs.set(id, img));
+
   socket.on('joined', ({ you, room }) => {
+    room.players.forEach((p) => imgs.set(p.id, p.img));
     state.you = you;
     state.code = room.code;
     store.set('mm_code', room.code, true);
@@ -169,6 +174,7 @@
   });
 
   socket.on('room', (room) => {
+    room.players.forEach((p) => { p.img = imgs.get(p.id) || null; });
     state.room = room;
     game.setPlayers(room.players);
     if (state.screen === 'lobby') renderLobby(room);
