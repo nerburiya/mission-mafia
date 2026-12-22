@@ -368,6 +368,16 @@ input[type=text]:focus { border-color: var(--primary); }
 .mt-card .voted { position: absolute; top: 2px; left: 4px; font-size: 11px; font-weight: 900; background: #30a46c; border-radius: 6px; padding: 1px 4px; }
 .mt-card .votes { position: absolute; bottom: 20px; right: 2px; background: #e5484d; color: #fff; font-weight: 900; font-size: 12px; border-radius: 999px; min-width: 20px; padding: 1px 5px; }
 .mt-card.out { border-color: #e5484d; }
+/* 9명 이상: 30명까지 스크롤 없이 6명씩 5줄 */
+@media (max-height: 600px) { .many .mt-sub { display: none; } }
+.many { gap: 6px; }
+.many .mt-title { font-size: 16px; }
+.many .mt-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; max-height: none; }
+.many .mt-card { padding: 1px 0 2px; border-radius: 10px; }
+.many .mt-card canvas { width: 36px; height: 36px; }
+.many .mt-card .nm { font-size: 11px; line-height: 14px; padding: 0 1px; }
+.many .mt-card .votes { bottom: 15px; }
+.many .mt-chat { min-height: 50px; }
 .mt-vote { display: flex; gap: 8px; }
 .mt-vote .btn { flex: 1; padding: 11px 8px; font-size: 15px; }
 .mt-vote[hidden] { display: none; }

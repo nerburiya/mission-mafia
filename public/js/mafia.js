@@ -237,6 +237,7 @@
       const m = st.meeting;
       if (!m) return;
       const grid = $('mtGrid');
+      $('meeting').classList.toggle('many', m.players.length > 8); // 인원이 많으면 작은 카드로 한 화면에
       grid.innerHTML = '';
       const counts = new Map();
       if (m.result) m.result.votes.forEach((v) => counts.set(v.target, (counts.get(v.target) || 0) + 1));
@@ -250,7 +251,7 @@
         const c = document.createElement('canvas');
         card.appendChild(c);
         const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = info.name; card.appendChild(nm);
-        if (m.voted.has(p.id) && !m.result) { const v = document.createElement('span'); v.className = 'voted'; v.textContent = '투표✓'; card.appendChild(v); }
+        if (m.voted.has(p.id) && !m.result) { const v = document.createElement('span'); v.className = 'voted'; v.textContent = '✓'; card.appendChild(v); }
         if (counts.get(p.id)) { const v = document.createElement('span'); v.className = 'votes'; v.textContent = counts.get(p.id) + '표'; card.appendChild(v); }
         card.addEventListener('click', () => {
           if (!canVote() || st.myVote || !alive) return;
