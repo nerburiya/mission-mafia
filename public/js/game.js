@@ -13,6 +13,7 @@
     text:   { color: '#8e4ec6', mark: 'A' },
     action: { color: '#30a46c', mark: '★' },
     photo:  { color: '#f76b15', mark: '📷' },
+    speak:  { color: '#d6409f', mark: '📣' },
   };
 
   // 방마다 장식 (밟고 지나갈 수 있는 그림)

@@ -212,6 +212,11 @@
     state.tasks = list;
     game.setTasks(list);
     renderTasks();
+    // 말하기 창을 열어 둔 채로 선생님이 확인하면 닫고, 다시 하라고 하면 처음 화면으로
+    const open = state.modalTask;
+    const t = open && open.type === 'speak' && open.pending && list.find((x) => x.mid === open.mid);
+    if (t && t.done) closeMission();
+    else if (t && !t.pending) openMission(t);
   });
   socket.on('progress', ({ done, total }) => {
     const pct = total ? Math.round((done / total) * 100) : 0;
@@ -360,6 +365,7 @@
         if (m.type === 'choice') ans.textContent = '보기: ' + m.choices.map((c, i) => (m.answers.includes(i) ? `✔${c}` : c)).join(' / ');
         else if (m.type === 'text') ans.textContent = '정답: ' + m.answers.join(' / ');
         else if (m.type === 'photo') ans.textContent = '사진을 찍어 보내면 선생님이 확인 버튼을 눌러 완료';
+        else if (m.type === 'speak') ans.textContent = '다 들리게 말하면 선생님이 듣고 확인 버튼을 눌러 완료';
         else ans.textContent = '하고 나서 "다 했어요"를 누르면 완료';
         if (m.after) ans.textContent += `   💬 ${m.after}`;
         d.appendChild(ans);
@@ -466,6 +472,25 @@
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
       body.appendChild(inp); body.appendChild(b);
       setTimeout(() => inp.focus(), 250);
+    } else if (task.type === 'speak') {
+      if (task.pending) {
+        const w = document.createElement('div'); w.className = 'mm-wait';
+        w.textContent = '📣 지금 교실에 다 들리게 말해요! 선생님이 듣고 확인하면 완료돼요.';
+        body.appendChild(w);
+      } else {
+        const b = document.createElement('button');
+        b.className = 'btn btn-primary wide'; b.textContent = '🙋 선생님, 지금 말할게요!';
+        b.addEventListener('click', () => {
+          b.disabled = true;
+          socket.emit('photo', { mid: task.mid }, (res) => {
+            if (state.modalTask !== task) return;
+            if (res && res.ok) { openMission({ ...task, pending: true }); return; }
+            b.disabled = false;
+            $('mmResult').className = 'mm-result no'; $('mmResult').textContent = (res && res.error) || '다시 해 보세요.';
+          });
+        });
+        body.appendChild(b);
+      }
     } else if (task.type === 'photo') {
       if (task.pending) {
         const w = document.createElement('div'); w.className = 'mm-wait';
@@ -586,14 +611,15 @@
     });
   }
 
-  // ───────── 선생님: 인증 사진 확인 ─────────
+  // ───────── 선생님: 인증 사진·말하기 확인 ─────────
   let reviews = [];
   function renderReview() {
     const r = reviews[0];
     $('reviewPanel').hidden = !r;
     if (!r) return;
-    $('rvTitle').textContent = `📷 ${r.name}의 인증 사진` + (reviews.length > 1 ? `  (대기 ${reviews.length}개)` : '');
-    $('rvImg').src = r.img;
+    $('rvTitle').textContent = (r.img ? `📷 ${r.name}의 인증 사진` : `📣 ${r.name}의 말하기`) + (reviews.length > 1 ? `  (대기 ${reviews.length}개)` : '');
+    $('rvImg').hidden = !r.img;
+    if (r.img) $('rvImg').src = r.img;
     $('rvQ').textContent = r.question;
   }
   socket.on('reviews', (list) => { reviews = list; renderReview(); });
@@ -601,7 +627,7 @@
     const r = reviews[0];
     if (!r) return;
     socket.emit('review', { id: r.id, ok });
-    if (ok) { // 확인한 사진은 노트북 '다운로드' 폴더에 저장
+    if (ok && r.img) { // 확인한 사진은 노트북 '다운로드' 폴더에 저장
       const a = document.createElement('a');
       a.href = r.img;
       a.download = `${r.name}_${r.question.slice(0, 20)}_${new Date().toTimeString().slice(0, 8)}.jpg`.replace(/[\\/:*?"<>|]/g, '');

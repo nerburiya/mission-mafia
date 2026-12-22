@@ -315,7 +315,7 @@ function publicTasks(room, p) {
   });
 }
 
-// 미션 완료 처리 (정답 맞힘, 또는 선생님이 인증 사진 확인)
+// 미션 완료 처리 (정답 맞힘, 또는 선생님이 인증·말하기 확인)
 function completeTask(room, p, task) {
   task.done = true;
   task.pending = false;
@@ -325,7 +325,7 @@ function completeTask(room, p, task) {
   else broadcastProgress(room);
 }
 
-// 선생님(방장)에게 확인 기다리는 인증 사진 목록 보내기
+// 선생님(방장)에게 확인 기다리는 인증 사진·말하기 목록 보내기
 function sendReviews(room) {
   const list = [...(room.reviews || new Map()).values()].map(({ id, name, question, img }) => ({ id, name, question, img }));
   emitTo(room.players.get(room.hostId), 'reviews', list);
@@ -744,7 +744,7 @@ io.on('connection', (socket) => {
     completeTask(room, p, task);
   });
 
-  // ── 인증 미션: 사진을 선생님에게 보내고, 선생님이 교실에서 보고 확인
+  // ── 인증·말하기 미션: 사진을 보내거나 말하겠다고 알리면, 선생님이 교실에서 보고 듣고 확인
   socket.on('photo', (data, ack) => {
     if (typeof ack !== 'function') return;
     const { room, p } = ctx();
@@ -754,12 +754,13 @@ io.on('connection', (socket) => {
     const task = p.tasks.find((t) => t.mid === String(data && data.mid));
     if (!task) return ack({ ok: false, error: '내 미션이 아니에요.' });
     const m = room.missions.get(task.mid);
-    if (m.type !== 'photo') return ack({ ok: false, error: '인증 미션이 아니에요.' });
+    const speak = m.type === 'speak';
+    if (m.type !== 'photo' && !speak) return ack({ ok: false, error: '인증 미션이 아니에요.' });
     if (task.done) return ack({ ok: false, error: '이미 끝난 미션이에요.' });
     if (task.pending) return ack({ ok: false, error: '선생님이 확인하는 중이에요.' });
     if (dist(p, m) > MISSION_RANGE) return ack({ ok: false, error: '미션 장소에 가까이 가서 보내 주세요.' });
-    const img = data && data.img;
-    if (typeof img !== 'string' || img.length > MAX_PHOTO_CHARS || !/^data:image\/(jpeg|png|webp);base64,/.test(img)) {
+    const img = speak ? null : data.img;
+    if (!speak && (typeof img !== 'string' || img.length > MAX_PHOTO_CHARS || !/^data:image\/(jpeg|png|webp);base64,/.test(img))) {
       return ack({ ok: false, error: '사진을 보낼 수 없어요. 다시 찍어 주세요.' });
     }
     const host = room.players.get(room.hostId);
@@ -783,11 +784,12 @@ io.on('connection', (socket) => {
     if (task && !task.done) {
       if (data.ok) {
         completeTask(room, p, task);
-        emitTo(p, 'notice', '✅ 선생님이 인증 미션을 확인했어요!');
+        const after = room.missions.get(r.mid).after;
+        emitTo(p, 'notice', '✅ 선생님이 확인했어요!' + (after ? ' ' + after : ''));
       } else {
         task.pending = false;
         emitTo(p, 'tasks', publicTasks(room, p));
-        emitTo(p, 'notice', '🔁 선생님이 다시 해 보래요. 미션 장소에서 다시 찍어 보내요.');
+        emitTo(p, 'notice', r.img ? '🔁 선생님이 다시 해 보래요. 미션 장소에서 다시 찍어 보내요.' : '🔁 조금 더 크게! 미션 장소에서 다시 말해요.');
       }
     }
     sendReviews(room);
