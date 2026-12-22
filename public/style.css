@@ -264,8 +264,8 @@ input[type=text]:focus { border-color: var(--primary); }
 .settings { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-bottom: 8px; text-align: left; display: grid; gap: 10px; }
 .set-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-weight: 700; font-size: 14px; }
 .set-label { min-width: 56px; }
-.seg-4 { grid-template-columns: repeat(4, 1fr); flex: 1; }
-.seg-4 .seg-btn { padding: 8px 4px; }
+.seg-6 { grid-template-columns: repeat(6, 1fr); flex: 1; }
+.seg-6 .seg-btn { padding: 8px 4px; }
 .set-pick { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 140px; }
 .set-pick select { flex: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: #151827; color: var(--text); font-weight: 700; }
 .set-row.check input { width: 20px; height: 20px; accent-color: var(--primary); }

@@ -87,7 +87,7 @@ function cleanSettings(s) {
   s = s || {};
   const pick = (v, list, d) => (list.includes(Number(v)) ? Number(v) : d);
   return {
-    impostors: pick(s.impostors, [0, 1, 2, 3], 0),
+    impostors: pick(s.impostors, [0, 1, 2, 3, 4, 5], 0),
     freezeCd: pick(s.freezeCd, [15, 25, 40], 25),
     meetingSec: pick(s.meetingSec, [60, 90, 120], 90),
     spectate: !!s.spectate,
